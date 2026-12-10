@@ -37,6 +37,17 @@
 | A-A1/A2 | Git / VM 写成可插拔适配器，只实现**测试替身 + 协议** | Task 3、Task 29 | 换适配器实现，不动任务边界 |
 | A-A6 | **Cordis 无公开发布源**：PyPI `cordis` 仅 0.0.0 空壳占位（1.8KB、无摘要无仓库），`cordis-project/cordis` 与 `nonebot/cordis` 均 404 → 需在 Task 21 前确认内网源，或指定替代插件容器 | Task 21 | 只换插件容器实现，不动任务边界；ADR-002 的选项段需回填 |
 
+## 实现中发现、需回填上游文档的偏差
+
+> 下面三条是实现过程中发现、**上游文档尚未反映**的事实。每条都只增不改既有语义，
+> 回填时补对应文档的一行即可。
+
+| # | 偏差 | 出处 | 需要回填的位置 | 影响 |
+|---|---|---|---|---|
+| **D-1** | AC-02 的静态扫描规则只覆盖原生 SQL 与 ORM `tickets.update(...)` 两种写法，**扫不到 SQLAlchemy Core 的 `update(Ticket)`**。状态机为实现乐观锁（`WHERE version = <读到的值>`）必须用 Core 写法，若不扩展规则，「唯一写入口」判定会扫到 0 处变成空判 | Task 4 / Task 35 | proposal §3.1 的 AC-02 判定规则 + design §7.4 门禁 | 只加一条 grep 规则，判定语义不变 |
+| **D-2** | 新增错误码 **`TICKET_VERSION_CONFLICT`（409）** —— 乐观锁冲突时返回。design §3.1.7 错误码表原无此项 | Task 4 | design §3.1.7 错误码表 | 接入层映射时补一行 |
+| **D-3** | 新增命令事件类型 **`command.merge` / `command.request_changes` / `command.re_triage` / `command.submit_missing_info`**（design §1.3.1 已有 `command.start_repair`）。状态机用 `command.<命令名>` 作为「M2 → 其它模块」的统一事件契约 | Task 4 | design §3.4.2 事件清单 | 事件清单补 4 行 |
+
 ## 任务进度表
 
 > **打钩规则**
@@ -46,7 +57,7 @@
 > - **更新时机**：每个任务收尾时更新一次；批次收口时更新上方统计行与里程碑表。
 > - **完成日期**填实际完成日（`YYYY-MM-DD`），用于回算批次耗时。
 
-**当前进度：3 / 40 完成 · 0 / 7 里程碑收口**
+**当前进度：4 / 40 完成 · 0 / 7 里程碑收口**
 
 ### 逐任务进度
 
@@ -55,7 +66,7 @@
 | ☑ | 1 | 创建 monorepo 骨架与依赖基线 | L0 | 已完成 | 2026-12-10 | |
 | ☑ | 2 | 创建数据库 schema 与迁移基线 | L1 | 已完成 | 2026-12-10 | 2 处 PG 分区约束偏差待回填 design |
 | ☑ | 3 | 实现适配器层基类与故障注入机制 | L2 | 已完成 | 2026-12-10 | 熔断失败率规则加了最小样本数（design 未规定） |
-| ☐ | 4 | 实现工单状态机转换表与统一执行器 | L2 | 待开始 | | |
+| ☑ | 4 | 实现工单状态机转换表与统一执行器 | L2 | 已完成 | 2026-12-10 | AC-02 扫描规则需扩展到 Core 写法（D-1） |
 | ☐ | 5 | 实现幂等键登记与请求中间件 | L2 | 待开始 | | |
 | ☐ | 6 | 实现 SSO 认证与动作能力判定 | L2 | 待开始 | | |
 | ☐ | 7 | 实现审计日志与全链路 trace 贯穿 | L2 | 待开始 | | |
@@ -239,14 +250,26 @@
 追溯: ADR-011 · design §4.6 · proposal INV-1 / D12 / AC-02
 
 验收标准:
-- [ ] `TRANSITIONS` 常量集中声明全部合法流转，覆盖 design §4.6 的 7 个工单状态与 5 个命令
-- [ ] 执行器对未命中组合返回 `409 TICKET_STATE_INVALID`，且 `details.allowed_commands` 列出当前状态允许的命令
-- [ ] 命中时「落状态 + 写 `outbox_events`（`ticket.status_changed`）」在**同一事务**内完成
-- [ ] 执行器是全库唯一写 `tickets.status` 的位置（由 Task 35 的静态扫描判定）
-- [ ] 单元测试覆盖「7 状态 × 5 命令 = 35 种组合」，命中集合与 design §4.6 转换表完全一致
-- [ ] 状态写入使用乐观锁（`version` 字段）；版本冲突返回 409，不静默覆盖
+- [x] `TRANSITIONS` 常量集中声明全部合法流转，覆盖 design §4.6 的 7 个工单状态与 5 个命令
+- [x] 执行器对未命中组合返回 `409 TICKET_STATE_INVALID`，且 `details.allowed_commands` 列出当前状态允许的命令
+- [x] 命中时「落状态 + 写 `outbox_events`（`ticket.status_changed`）」在**同一事务**内完成
+- [x] 执行器是全库唯一写 `tickets.status` 的位置（由 Task 35 的静态扫描判定）
+- [x] 单元测试覆盖「7 状态 × 5 命令 = 35 种组合」，命中集合与 design §4.6 转换表完全一致
+- [x] 状态写入使用乐观锁（`version` 字段）；版本冲突返回 409，不静默覆盖
 
 验收方式: 自动化（`tests/domain/test_state_machine.py`）
+
+实施记录（2026-12-10）:
+- 文件：`domain/tickets/transitions.py`（转换表）、`domain/tickets/state_machine.py`（执行器）、`domain/errors.py`（领域错误与错误码）
+- **转换表补全为 35 项**（7 状态 × 5 命令全覆盖，非法组合显式标记 `to_status=None`），不只是列出合法的 6 条 —— 补全后新增状态或命令时漏掉的组合会以「缺项」暴露，而不是静默落到「未命中」
+- design §4.6 原表里 `("分析中", "submit_missing_info", None)` 是**显式标记的非合法条目**，因此合法组合是 6 条而非 7 条；测试直接拿 design 的 6 条做对照，不用实现自身当 oracle
+- **命令与状态用普通字符串而非 StrEnum**：`enum.Enum.__hash__` 基于成员**名字**而非值，`Command.MERGE` 与 `"merge"` 哈希不同，用枚举成员做字典键会导致查表全部落空（已在模块 docstring 写明）
+- 状态写入用 SQLAlchemy Core 的 `update(Ticket).where(version=...)`：ORM 走不到「带版本谓词的单条 UPDATE」，且 Core 写法不产生 ORM 对象失效问题
+- **乐观锁用 `WHERE version = <读到的值>` + 影响行数判定**：版本不匹配即 0 行 → 409 `TICKET_VERSION_CONFLICT`，不静默覆盖
+- **事务原子性有专门用例**：在写 `ticket.status_changed` 事件时注入失败，断言状态改动与新建轮次**一并回滚**
+- 转换副作用声明为数据（`OPEN_ROUND` / `EMIT_COMMAND_EVENT`），执行器按声明执行；跨模块的副作用统一走 `command.<命令名>` 事件（design §1.3.1 已有 `command.start_repair` 先例）
+- 新增 3 处需回填上游文档的偏差，见上表 D-1 ~ D-3（**其中 D-1 影响 Task 35 的门禁规则，必须回填**）
+- 测试：`tests/domain/` 52 个用例；全量 167 个用例 7.1s；ruff / mypy 全绿
 
 ---
 
@@ -1352,4 +1375,5 @@ L10 验收收口（3）        T37  T38  T40
 | v1.1 | 2026-12-10 | 增补「任务进度表」（逐任务打钩 + 7 个里程碑）；**Task 1 已实施并勾验**（6 条验收标准全过） | — |
 | v1.2 | 2026-12-10 | **Task 2 已实施并勾验**（7 条验收标准全过）；记录两处需回填 design.md 的 PG 分区约束偏差 | — |
 | v1.3 | 2026-12-10 | **Task 3 已实施并勾验**（7 条验收标准全过）；Task 15 输出路径改为 `adapters/pl_ai.py`（避开 `adapters/model.py` 同名冲突） | — |
+| v1.4 | 2026-12-10 | **Task 4 已实施并勾验**（6 条验收标准全过）；新增「需回填上游文档的偏差」表 D-1~D-3 | — |
 | v2 | — | 待 proposal B3~B6 拍板后回填：① B3 权限组名落到 Task 6 / T15 ② B4 标注集规模落到 Task 39 ③ B5 TAPD 状态枚举落到 Task 9 / T36 ④ B6 排期落到 §3.4 | — |
