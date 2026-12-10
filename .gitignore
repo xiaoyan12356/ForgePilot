@@ -1,0 +1,16 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Claude Code 会话状态（每次会话都会变，不入库）
+.idea/claudeCodeTabState.xml
+
+# 本地环境与密钥
+.env
+.env.*
+*.local
