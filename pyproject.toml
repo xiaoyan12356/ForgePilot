@@ -89,6 +89,8 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106", "S108", "T20"]
 "scripts/**" = ["T20", "S603", "S607"]
+# 迁移文件由 Alembic autogenerate 产出，CHECK 约束字面量长度不可控
+"migrations/versions/*.py" = ["E501"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["forgepilot"]
@@ -99,7 +101,7 @@ known-first-party = ["forgepilot"]
 [tool.mypy]
 python_version = "3.12"
 mypy_path = "src"
-packages = ["forgepilot"]
+files = ["src/forgepilot", "migrations", "scripts", "tests"]
 plugins = ["pydantic.mypy"]
 strict = true
 warn_unreachable = true

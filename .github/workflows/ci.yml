@@ -16,6 +16,10 @@ env:
   # 锁文件的解析基准日；改依赖时必须同步更新此值并重新生成锁文件
   LOCK_EXCLUDE_NEWER: "2026-12-10"
   UV_VERSION: "0.12.24"
+  # CI 服务镜像。按 design §5.6「容器镜像固定 digest」的要求，此处应写成
+  # postgres@sha256:<digest>；当前取值是 tag，待能访问 registry 时替换。
+  # 替换命令见 Dockerfile 头部注释。
+  POSTGRES_IMAGE: "postgres:16"
 
 jobs:
   lock:
@@ -40,6 +44,46 @@ jobs:
             --index-url https://pypi.org/simple --python-version 3.12 \
             -o /tmp/requirements-dev.lock
           diff -u <(grep -vE '^\s*#' requirements-dev.lock) <(grep -vE '^\s*#' /tmp/requirements-dev.lock)
+
+  migrate:
+    name: 迁移基线
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: ${{ env.POSTGRES_IMAGE }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: forgepilot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d forgepilot"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/forgepilot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - run: pip install --require-hashes -r requirements.lock
+      - run: pip install --no-deps -e .
+      - name: 数据库可达性闸门
+        run: python scripts/check_db.py
+      - name: 空库执行全部迁移
+        run: alembic upgrade head
+      - name: 迁移幂等（再执行一次不报错、不产生重复对象）
+        run: alembic upgrade head
+      - name: 模型与库无漂移
+        run: alembic check
+      - name: 表与分区清单
+        run: |
+          psql "$DATABASE_URL" -c "\dt public.*" -c "\d+ outbox_events"
 
   lint:
     name: ruff
@@ -73,6 +117,22 @@ jobs:
   test:
     name: pytest
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: ${{ env.POSTGRES_IMAGE }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: forgepilot_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d forgepilot_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/forgepilot_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -82,6 +142,8 @@ jobs:
           cache-dependency-path: requirements-dev.lock
       - run: pip install --require-hashes -r requirements-dev.lock
       - run: pip install --no-deps -e .
+      - name: 数据库可达性闸门（库不可达时用例会 skip，此步防止假通过）
+        run: python scripts/check_db.py
       - run: pytest --cov=forgepilot --cov-report=term-missing --cov-report=xml
       - uses: actions/upload-artifact@v4
         with:

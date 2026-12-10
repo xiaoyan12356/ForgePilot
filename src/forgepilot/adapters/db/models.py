@@ -1,0 +1,469 @@
+"""ORM 模型：design §4.2 的全部实体。
+
+要点：
+- 所有时间列为 ``timestamptz``（UTC 存储），由 ``TimestampMixin`` 与显式的
+  ``DateTime(timezone=True)`` 保证
+- 枚举值以 ``CHECK`` 约束落在库里，而不是只靠应用层约定
+  （design §4.6「区分枚举与实时」）
+- ``outbox_events`` / ``audit_logs`` 为分区表；SQLAlchemy 不表达分区，
+  由迁移用原生 DDL 建（见 ``migrations/``）
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from forgepilot.adapters.db.base import Base, TimestampMixin
+
+# --------------------------------------------------------------------------
+# design §4.6 状态枚举
+# --------------------------------------------------------------------------
+TICKET_STATUS = (
+    "分析中",
+    "待修复·待补充",
+    "待修复·已就绪",
+    "修复中",
+    "待评审",
+    "已完成",
+    "失败",
+)
+TASK_STATUS = (
+    "排队中",
+    "准备环境",
+    "执行中",
+    "验证中",
+    "已产出交付物",
+    "已结束",
+    "暂停中",
+    "环境不可用",
+    "失败",
+    "已中止",
+    "已熔断",
+)
+ROUND_STATE = ("running", "delivered", "failed", "aborted")
+PR_STATE = ("open", "merged", "closed")
+MERGE_STATE = ("NOT_STARTED", "MERGING", "MERGED", "MERGE_FAILED")
+OPINION_STATUS = ("DRAFT", "PENDING_NEXT_ROUND", "ADDRESSED", "NOT_ADDRESSED")
+VERIFICATION_OVERALL = ("PASS", "FAIL", "UNVERIFIABLE")
+TRIAGE_STATE = ("pending", "ready", "need_info", "failed")
+TRIAGE_FAILURE_KIND = ("system", "content")
+OPINION_ANCHOR_TYPE = ("code_line", "screenshot", "test_report", "none")
+ENV_TYPE = ("vm", "local")
+
+
+def _in(column: str, values: tuple[str, ...]) -> str:
+    """生成枚举 CHECK 约束表达式。"""
+    rendered = ", ".join(f"'{value}'" for value in values)
+    return f"{column} IN ({rendered})"
+
+
+class Principal(TimestampMixin, Base):
+    """企业账号镜像（来自 SSO，只读同步，非本系统创建）。"""
+
+    __tablename__ = "principals"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    external_id: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(256), nullable=False)
+    groups: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    __table_args__ = (Index("ix_principals_active", "active"),)
+
+
+class Ticket(TimestampMixin, Base):
+    """工单投影 —— 工单状态机的唯一写入口所在（design §4.2.1）。"""
+
+    __tablename__ = "tickets"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    ticket_no: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    module: Mapped[str] = mapped_column(String(256), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    status_reason: Mapped[str | None] = mapped_column(Text)
+    tapd_status_raw: Mapped[str | None] = mapped_column(String(64))
+
+    owner_principal_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("principals.id"), nullable=False
+    )
+    deputy_principal_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("principals.id"))
+    module_owner_principal_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("principals.id"))
+
+    target_repo: Mapped[str | None] = mapped_column(String(512))
+    target_branch: Mapped[str | None] = mapped_column(String(256))
+    base_commit: Mapped[str | None] = mapped_column(String(64))
+
+    affected_version: Mapped[str | None] = mapped_column(String(256))
+    expected_behavior: Mapped[str | None] = mapped_column(Text)
+    reproduce_condition: Mapped[str | None] = mapped_column(Text)
+
+    triage_state: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    triage_gaps: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    triage_failure_kind: Mapped[str | None] = mapped_column(String(16))
+
+    current_round: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    auto_fix_eligible: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    external_closed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    external_merged: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    merged_pr_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("prs.id", use_alter=True, name="fk_tickets_merged_pr_id_prs")
+    )
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(_in("status", TICKET_STATUS), name="status"),
+        CheckConstraint(_in("triage_state", TRIAGE_STATE), name="triage_state"),
+        CheckConstraint(
+            _in("triage_failure_kind", (*TRIAGE_FAILURE_KIND, ""))
+            + " OR triage_failure_kind IS NULL",
+            name="triage_failure_kind",
+        ),
+        Index("ix_tickets_status_owner_updated", "status", "owner_principal_id", "updated_at"),
+        Index(
+            "ix_tickets_module_owner_pending_review",
+            "module_owner_principal_id",
+            postgresql_where="status = '待评审'",
+        ),
+        Index("ix_tickets_triage_gaps", "triage_gaps", postgresql_using="gin"),
+    )
+
+
+class TicketRound(TimestampMixin, Base):
+    """轮次 —— 证据分区单位（design §4.2.2，INV-3 / INV-5）。"""
+
+    __tablename__ = "ticket_rounds"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    ticket_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False
+    )
+    round_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    base_commit: Mapped[str | None] = mapped_column(String(64))
+    head_commit: Mapped[str | None] = mapped_column(String(64))
+    branch: Mapped[str | None] = mapped_column(String(256))
+    pr_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("prs.id"))
+    task_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tasks.id"))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    agent_summary: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        UniqueConstraint("ticket_id", "round_no", name="uq_ticket_rounds_ticket_id_round_no"),
+        CheckConstraint(_in("state", ROUND_STATE), name="state"),
+        Index("ix_ticket_rounds_ticket_id_round_no", "ticket_id", "round_no"),
+    )
+
+
+class Task(TimestampMixin, Base):
+    """任务 —— M4 的队列即此表（design §4.2.3，ADR-006）。"""
+
+    __tablename__ = "tasks"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    ticket_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False
+    )
+    round_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    env_type: Mapped[str | None] = mapped_column(String(16))
+    env_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("execution_envs.id"))
+    priority: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    locked_by: Mapped[str | None] = mapped_column(String(128))
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempt: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    timeout_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    error_detail: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    current_step: Mapped[str | None] = mapped_column(String(64))
+
+    __table_args__ = (
+        CheckConstraint(_in("status", TASK_STATUS), name="status"),
+        CheckConstraint(_in("env_type", (*ENV_TYPE, "")) + " OR env_type IS NULL", name="env_type"),
+        # 队列抢占：只扫「排队中」，按优先级与可用时间排序
+        Index(
+            "ix_tasks_queue",
+            "status",
+            "available_at",
+            "priority",
+            postgresql_where="status = '排队中'",
+        ),
+        # 工单级互斥：同一张单同时最多一个在途任务（design §4.4，EDGE-08）
+        Index(
+            "uq_tasks_active_ticket",
+            "ticket_id",
+            unique=True,
+            postgresql_where="status IN ('执行中','排队中','准备环境','验证中')",
+        ),
+        Index("ix_tasks_locked_until", "locked_until", postgresql_where="locked_until IS NOT NULL"),
+    )
+
+
+class Opinion(TimestampMixin, Base):
+    """意见（design §4.2.4，INV-4）。"""
+
+    __tablename__ = "opinions"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    ticket_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False
+    )
+    round_no: Mapped[int | None] = mapped_column(Integer)
+    pr_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("prs.id"))
+    author_principal_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("principals.id"), nullable=False
+    )
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    anchor_type: Mapped[str | None] = mapped_column(String(32))
+    anchor: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    addressed_round: Mapped[int | None] = mapped_column(Integer)
+    addressed_by_heuristic: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(_in("status", OPINION_STATUS), name="status"),
+        CheckConstraint(
+            _in("anchor_type", (*OPINION_ANCHOR_TYPE, "")) + " OR anchor_type IS NULL",
+            name="anchor_type",
+        ),
+        Index("ix_opinions_ticket_id_status", "ticket_id", "status"),
+    )
+
+
+class VerificationResult(TimestampMixin, Base):
+    """验证结论 —— 合入闸门的唯一依据（design §4.2.5，2.3.4）。"""
+
+    __tablename__ = "verification_results"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    ticket_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False
+    )
+    round_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    overall: Mapped[str] = mapped_column(String(16), nullable=False)
+    must_pass: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    regression: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    uncovered: Mapped[list[Any]] = mapped_column(JSONB, default=list, nullable=False)
+    run_ids: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    source: Mapped[str] = mapped_column(String(32), default="forgepilot", nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "ticket_id", "round_no", name="uq_verification_results_ticket_id_round_no"
+        ),
+        CheckConstraint(_in("overall", VERIFICATION_OVERALL), name="overall"),
+    )
+
+
+class EvidencePackage(TimestampMixin, Base):
+    """证据包 —— 不可变快照（design §4.2.6，INV-5）。"""
+
+    __tablename__ = "evidence_packages"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    ticket_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False
+    )
+    round_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    object_prefix: Mapped[str | None] = mapped_column(String(512))
+    immutable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("ticket_id", "round_no", name="uq_evidence_packages_ticket_id_round_no"),
+        CheckConstraint("immutable", name="immutable"),
+    )
+
+
+class Pr(TimestampMixin, Base):
+    """PR（design §4.2.7）。"""
+
+    __tablename__ = "prs"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    ticket_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False
+    )
+    round_no: Mapped[int | None] = mapped_column(Integer)
+    pr_no: Mapped[str] = mapped_column(String(64), nullable=False)
+    repo: Mapped[str] = mapped_column(String(512), nullable=False)
+    branch: Mapped[str] = mapped_column(String(256), nullable=False)
+    base_commit: Mapped[str | None] = mapped_column(String(64))
+    head_commit: Mapped[str | None] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    merge_state: Mapped[str] = mapped_column(String(16), default="NOT_STARTED", nullable=False)
+    merged_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("principals.id"))
+    merged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    external_merge: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    merge_error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+    __table_args__ = (
+        UniqueConstraint("repo", "pr_no", name="uq_prs_repo_pr_no"),
+        CheckConstraint(_in("state", PR_STATE), name="state"),
+        CheckConstraint(_in("merge_state", MERGE_STATE), name="merge_state"),
+        Index("ix_prs_ticket_id_round_no", "ticket_id", "round_no"),
+    )
+
+
+class IdempotencyKey(Base):
+    """幂等键登记（design §4.2.8，ADR-012）。"""
+
+    __tablename__ = "idempotency_keys"
+
+    key: Mapped[str] = mapped_column(String(256), primary_key=True)
+    endpoint: Mapped[str] = mapped_column(String(512), primary_key=True)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[uuid.UUID | None] = mapped_column()
+    response_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class OutboxEvent(Base):
+    """领域事件 outbox —— 按 ``created_at`` 月度分区（design §4.2.9 / §4.4，ADR-005）。
+
+    PostgreSQL 要求分区表的唯一/主键约束必须包含全部分区键，因此主键是
+    ``(id, created_at)``、唯一约束是 ``(event_id, created_at)``，而非 design §4.2.9
+    表格里单列的 ``id`` / ``event_id``。event_id 的全局唯一由生产端 uuid4 与
+    消费端去重表共同保证（Task 10）。
+    """
+
+    __tablename__ = "outbox_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    event_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    type: Mapped[str] = mapped_column(String(128), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    aggregate_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    aggregate_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), primary_key=True, nullable=False
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("event_id", "created_at", name="uq_outbox_events_event_id_created_at"),
+        Index(
+            "ix_outbox_events_unpublished",
+            "created_at",
+            postgresql_where="published_at IS NULL",
+        ),
+    )
+
+
+class ExecutionEnv(TimestampMixin, Base):
+    """执行环境注册表（design §4.2.10）。"""
+
+    __tablename__ = "execution_envs"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    type: Mapped[str] = mapped_column(String(16), nullable=False)
+    name: Mapped[str] = mapped_column(String(256), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    capacity: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    current_load: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_heartbeat: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        UniqueConstraint("type", "name", name="uq_execution_envs_type_name"),
+        CheckConstraint(_in("type", ENV_TYPE), name="type"),
+        Index("ix_execution_envs_type_status", "type", "status"),
+    )
+
+
+class AuditLog(Base):
+    """写操作审计（design §5.5）—— 按 ``created_at`` 月度分区。
+
+    与 OutboxEvent 同理，分区表的主键必须是 ``(id, created_at)``。
+    """
+
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    principal_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("principals.id"))
+    action: Mapped[str] = mapped_column(String(128), nullable=False)
+    resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[str | None] = mapped_column(String(64))
+    request_id: Mapped[str | None] = mapped_column(String(64))
+    trace_id: Mapped[str | None] = mapped_column(String(64))
+    result: Mapped[str] = mapped_column(String(16), nullable=False)
+    detail: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), primary_key=True, nullable=False
+    )
+
+    __table_args__ = (
+        Index(
+            "ix_audit_logs_resource",
+            "resource_type",
+            "resource_id",
+            "created_at",
+        ),
+    )
+
+
+class NotificationDelivery(TimestampMixin, Base):
+    """通知投递记录（design §4.2.10，M8）。"""
+
+    __tablename__ = "notification_deliveries"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    event_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    channel: Mapped[str] = mapped_column(String(32), nullable=False)
+    recipient: Mapped[str] = mapped_column(String(256), nullable=False)
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        UniqueConstraint(
+            "event_id", "channel", "recipient", name="uq_notification_deliveries_event_channel"
+        ),
+        Index("ix_notification_deliveries_state", "state"),
+    )
+
+
+class ExperienceEntry(TimestampMixin, Base):
+    """RSI 经验条目（design §4.2.10，M10）—— 只入库 + 人工采纳，不自动生效（X10）。"""
+
+    __tablename__ = "experience_entries"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    scope: Mapped[str] = mapped_column(String(128), nullable=False)
+    pattern: Mapped[str] = mapped_column(Text, nullable=False)
+    source_ticket_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tickets.id"))
+    source_round: Mapped[int | None] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    adopted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("principals.id"))
+    adopted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    injected_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(_in("state", ("pending_adopt", "adopted", "rejected")), name="state"),
+        Index("ix_experience_entries_state_scope", "state", "scope"),
+    )

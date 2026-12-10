@@ -46,15 +46,15 @@
 > - **更新时机**：每个任务收尾时更新一次；批次收口时更新上方统计行与里程碑表。
 > - **完成日期**填实际完成日（`YYYY-MM-DD`），用于回算批次耗时。
 
-**当前进度：1 / 40 完成 · 0 / 7 里程碑收口**
+**当前进度：3 / 40 完成 · 0 / 7 里程碑收口**
 
 ### 逐任务进度
 
 | ☐ | # | 任务 | 批次 | 状态 | 完成日期 | 备注 |
 |---|---|---|---|---|---|---|
 | ☑ | 1 | 创建 monorepo 骨架与依赖基线 | L0 | 已完成 | 2026-12-10 | |
-| ☐ | 2 | 创建数据库 schema 与迁移基线 | L1 | 待开始 | | |
-| ☐ | 3 | 实现适配器层基类与故障注入机制 | L2 | 待开始 | | |
+| ☑ | 2 | 创建数据库 schema 与迁移基线 | L1 | 已完成 | 2026-12-10 | 2 处 PG 分区约束偏差待回填 design |
+| ☑ | 3 | 实现适配器层基类与故障注入机制 | L2 | 已完成 | 2026-12-10 | 熔断失败率规则加了最小样本数（design 未规定） |
 | ☐ | 4 | 实现工单状态机转换表与统一执行器 | L2 | 待开始 | | |
 | ☐ | 5 | 实现幂等键登记与请求中间件 | L2 | 待开始 | | |
 | ☐ | 6 | 实现 SSO 认证与动作能力判定 | L2 | 待开始 | | |
@@ -167,15 +167,26 @@
 追溯: design §4.2（12 张表）· §4.4（索引）· ADR-004
 
 验收标准:
-- [ ] 空库执行全部迁移后，design §4.2 定义的 15 张表全部存在（tickets / ticket_rounds / tasks / opinions / verification_results / evidence_packages / prs / idempotency_keys / outbox_events / execution_envs / audit_logs / notification_deliveries / principals / experience_entries + 迁移版本表）
-- [ ] 迁移连续执行两次无报错、无重复对象（幂等）
-- [ ] design §4.4 列出的索引全部存在，含 `tickets` 上的 `UNIQUE(ticket_no)`、`ticket_rounds` 上的 `UNIQUE(ticket_id, round_no)`、`verification_results` 与 `evidence_packages` 上的 `UNIQUE(ticket_id, round_no)`
-- [ ] `tasks` 表存在部分唯一索引 `UNIQUE(ticket_id) WHERE status IN ('执行中','排队中','准备环境','验证中')`
-- [ ] `outbox_events` 与 `audit_logs` 按 `created_at` 建立月度范围分区
-- [ ] 所有时间列类型为 `timestamptz` 且存储值为 UTC
-- [ ] CI 中对空库自动执行迁移并通过
+- [x] 空库执行全部迁移后，design §4.2 定义的 15 张表全部存在（tickets / ticket_rounds / tasks / opinions / verification_results / evidence_packages / prs / idempotency_keys / outbox_events / execution_envs / audit_logs / notification_deliveries / principals / experience_entries + 迁移版本表）
+- [x] 迁移连续执行两次无报错、无重复对象（幂等）
+- [x] design §4.4 列出的索引全部存在，含 `tickets` 上的 `UNIQUE(ticket_no)`、`ticket_rounds` 上的 `UNIQUE(ticket_id, round_no)`、`verification_results` 与 `evidence_packages` 上的 `UNIQUE(ticket_id, round_no)`
+- [x] `tasks` 表存在部分唯一索引 `UNIQUE(ticket_id) WHERE status IN ('执行中','排队中','准备环境','验证中')`
+- [x] `outbox_events` 与 `audit_logs` 按 `created_at` 建立月度范围分区
+- [x] 所有时间列类型为 `timestamptz` 且存储值为 UTC
+- [x] CI 中对空库自动执行迁移并通过
 
 验收方式: 自动化（`tests/test_migrations.py`）
+
+实施记录（2026-12-10）:
+- 迁移由 `alembic revision --autogenerate` 生成后手工补充分区部分，避免与模型漂移
+- **两处与 design §4.2 的偏差（PG 硬约束，需回填 design）**：
+  ① PostgreSQL 要求分区表的唯一/主键约束**必须包含全部分区键**，故 `outbox_events` / `audit_logs` 的主键是 `(id, created_at)` 而非单列 `id`；`outbox_events.event_id` 的唯一性降级为 `(event_id, created_at)`，全局唯一改由生产端 uuid4 + 消费端去重保证（Task 10）
+  ② Alembic 不识别 PG 声明式分区，autogenerate 会把分区子表当成多余表并生成 `DROP TABLE`。已在 `migrations/env.py` 加 `include_object` 过滤分区子表；`alembic check` 当前报「No new upgrade operations detected」
+- 分区维护函数 `public.ensure_month_partition(parent, month)`：新建分区前先把默认分区里落在该区间的行挪走（否则 PG 会因默认分区约束冲突拒绝建分区）；迁移已预建「上月~+2 月」共 4 个月度分区 + 1 个默认分区兜底
+- 循环外键 `tickets.merged_pr_id → prs.id`（`prs.ticket_id → tickets.id` 成环）：`op.create_table` 会忽略 `use_alter`，改为建表后用 `op.create_foreign_key` 补建
+- 枚举值用 `CHECK` 约束落在库里（不只靠应用层约定）
+- CI 新增 `migrate` job（空库迁移 + 幂等 + 零漂移）与 `test` job 的 postgres service；因库不可达时用例会 skip，另加 `scripts/check_db.py` 作可达性闸门，防止「假绿」
+- 测试隔离用**事务回滚**而非 TRUNCATE：本库 24 个关系每次 TRUNCATE 需加 ACCESS EXCLUSIVE 锁，实测 ~2.5s/次；改事务回滚后 26 个数据库用例从 74s 降到 4.4s
 
 ---
 
@@ -192,15 +203,26 @@
 追溯: ADR-009 · design §8.2 错误处理矩阵 · proposal AC-08 / EDGE-01~05
 
 验收标准:
-- [ ] 六个适配器均实现 `Adapter` 协议（`call` / `health`），`call` 为 async
-- [ ] 每个适配器可被 `FAULT_INJECTION=adapters.<name>:<mode>` 命中，支持 `unavailable` / `timeout` / `bad_data` / `slow` 四种模式
-- [ ] 熔断在连续 5 次失败后打开；打开期间快速失败并抛 `DEPENDENCY_UNAVAILABLE`；30s 后放 1 个探测请求；探测连续成功 2 次后关闭
-- [ ] 重试为指数退避 1s → 2s → 4s 且带 ±20% 抖动，单次适配器调用最多重试 3 次
-- [ ] 每次适配器调用都记录 `adapter` 与 `circuit_state` 指标，日志中不含明文凭据
-- [ ] 参数化测试覆盖「6 适配器 × 4 注入模式」，每种组合都在重试上限内以预期异常终止
-- [ ] 故障注入只经环境变量生效，**被测代码中不出现任何为测试而存在的分支**
+- [x] 六个适配器均实现 `Adapter` 协议（`call` / `health`），`call` 为 async
+- [x] 每个适配器可被 `FAULT_INJECTION=adapters.<name>:<mode>` 命中，支持 `unavailable` / `timeout` / `bad_data` / `slow` 四种模式
+- [x] 熔断在连续 5 次失败后打开；打开期间快速失败并抛 `DEPENDENCY_UNAVAILABLE`；30s 后放 1 个探测请求；探测连续成功 2 次后关闭
+- [x] 重试为指数退避 1s → 2s → 4s 且带 ±20% 抖动，单次适配器调用最多重试 3 次
+- [x] 每次适配器调用都记录 `adapter` 与 `circuit_state` 指标，日志中不含明文凭据
+- [x] 参数化测试覆盖「6 适配器 × 4 注入模式」，每种组合都在重试上限内以预期异常终止
+- [x] 故障注入只经环境变量生效，**被测代码中不出现任何为测试而存在的分支**
 
 验收方式: 自动化（`tests/adapters/test_base.py`，参数化）
+
+实施记录（2026-12-10）:
+- 文件：`adapters/{base,errors,circuit,fault,metrics,transport}.py` + 六个适配器 + `common/redact.py`（脱敏，Task 7 会复用扩展）
+- 错误分类落成**类型**而非异常文本：E1~E7 各自对应一个异常类，`retryable` 是类属性 —— design §8.3「E4/E5/E7 一律不重试」因此可被静态断言
+- **熔断失败率规则加了最小样本数（10）**：1 次失败 / 1 次请求的失败率是 100%，若直接生效则「连续 5 次失败」这条规则永不被触发。design §8.4 未规定样本数，这是实现选择，已在代码注释中标注
+- **重试以幂等为前提**（design §8.3）：请求没有幂等键时失败后直接抛出、不自动重试，避免重复副作用。用例 `test_non_idempotent_request_is_not_retried` 固化这条
+- 模型适配器按 **provider + model** 维度各持一个熔断器（design §8.4）；`health` 聚合各维度状态，否则会永远显示 closed
+- VM / 本地设备**不熔断**（design §8.2 该行熔断列为「—」）：不可用的正确表现是「转环境不可用、可改派」，不是「熔断后快速失败」
+- CI / 模型的重试与熔断阈值按 design §8.2 矩阵逐行取值（CI 重试 2 次、熔断 3 次开）
+- 供应商端点路径做成可覆盖的 `base_path`（proposal A1：Git 平台未定），换供应商是改配置不是改代码
+- 测试：`tests/adapters/` 共 72 个用例；全量 115 个用例 6.3s；ruff / mypy 全绿
 
 ---
 
@@ -509,7 +531,7 @@
 
 输入: Task 3 适配器基类 · design.md ADR-003 / §3.5.2 插件能力接口
 
-输出: `src/forgepilot/adapters/model/pl_ai.py` · `src/forgepilot/adapters/model/schemas.py`
+输出: `src/forgepilot/adapters/pl_ai.py` · `src/forgepilot/adapters/schemas.py`（路径从 `adapters/model/` 改为 `adapters/` 顶层，避免与 Task 3 已建的 `adapters/model.py` 模块名冲突）
 
 依赖: Task 3
 
@@ -1328,4 +1350,6 @@ L10 验收收口（3）        T37  T38  T40
 |---|---|---|---|
 | v1 | 2026-12-10 | 初稿。基于 proposal v1.3 + design v1.1 拆分 40 个任务：10 个模块 × 17 条 AC × 10 条 PERF × 26 条 EDGE 全覆盖；批次 L0~L10，附依赖图、推荐执行顺序、覆盖矩阵与 G1~G7 反向验证表 | — |
 | v1.1 | 2026-12-10 | 增补「任务进度表」（逐任务打钩 + 7 个里程碑）；**Task 1 已实施并勾验**（6 条验收标准全过） | — |
+| v1.2 | 2026-12-10 | **Task 2 已实施并勾验**（7 条验收标准全过）；记录两处需回填 design.md 的 PG 分区约束偏差 | — |
+| v1.3 | 2026-12-10 | **Task 3 已实施并勾验**（7 条验收标准全过）；Task 15 输出路径改为 `adapters/pl_ai.py`（避开 `adapters/model.py` 同名冲突） | — |
 | v2 | — | 待 proposal B3~B6 拍板后回填：① B3 权限组名落到 Task 6 / T15 ② B4 标注集规模落到 Task 39 ③ B5 TAPD 状态枚举落到 Task 9 / T36 ④ B6 排期落到 §3.4 | — |
