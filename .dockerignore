@@ -1,0 +1,15 @@
+.git
+.github
+.idea
+.venv*
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+Space
+index.html
+tests
+requirements-dev.lock

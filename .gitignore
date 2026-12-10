@@ -1,11 +1,18 @@
 # Python
 .venv/
+.venv-*/
 venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.egg-info/
+build/
+dist/
 
 # Claude Code 会话状态（每次会话都会变，不入库）
 .idea/claudeCodeTabState.xml
@@ -14,3 +21,6 @@ __pycache__/
 .env
 .env.*
 *.local
+
+# 本地安装/审计日志
+inst*.log

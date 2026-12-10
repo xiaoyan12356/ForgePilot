@@ -1,0 +1,134 @@
+[build-system]
+requires = ["setuptools>=77.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "forgepilot-backend"
+version = "0.1.0"
+description = "ForgePilot 后端：缺陷从登记到合入的工单流转系统"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+
+dependencies = [
+    # ADR-001 / ADR-010：异步 Web 框架与契约工具链
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.30,<1.0",
+    # ADR-001：所有边界数据（API 入参、事件、插件 I/O）走 Pydantic v2 校验
+    "pydantic>=2.9,<3.0",
+    "pydantic-settings>=2.5,<3.0",
+    # ADR-004：PostgreSQL + 异步驱动 + 迁移
+    "sqlalchemy[asyncio]>=2.0.30,<3.0",
+    "asyncpg>=0.29,<1.0",
+    "alembic>=1.13,<2.0",
+    # ADR-009：适配器层统一经 HTTP 调用外部系统
+    "httpx>=0.27,<1.0",
+    # ADR-008：对象存储（S3 兼容）产物层
+    "boto3>=1.34,<2.0",
+    # design §7.1：全链路追踪与指标
+    "opentelemetry-api>=1.27,<2.0",
+    "opentelemetry-sdk>=1.27,<2.0",
+    "opentelemetry-instrumentation-fastapi>=0.48b0,<1.0",
+    "prometheus-client>=0.20,<1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    # pytest 8.4.2 存在 PYSEC-2026-1845，修复于 9.0.3，故下限锁到 9
+    "pytest>=9.0,<10.0",
+    "pytest-asyncio>=1.5,<2.0",
+    "pytest-cov>=7.0,<8.0",
+    "ruff>=0.6,<1.0",
+    "mypy>=1.11,<2.0",
+    "pip-audit>=2.7,<3.0",
+    "types-boto3>=1.34,<2.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+forgepilot = ["py.typed"]
+
+# ---------------------------------------------------------------------------
+# ruff
+# ---------------------------------------------------------------------------
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+# Space/ 是文档目录，其中的 Python 代码块是示意片段而非可执行代码；
+# .venv* 是本地虚拟环境。两者都不参与 lint 与 format。
+extend-exclude = [".venv*", "Space"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "B",    # flake8-bugbear
+    "UP",   # pyupgrade
+    "N",    # pep8-naming
+    "SIM",  # flake8-simplify
+    "ASYNC", # flake8-async
+    "C4",   # flake8-comprehensions
+    "PIE",  # flake8-pie
+    "RUF",  # ruff-specific
+    "PT",   # flake8-pytest-style
+    "S",    # flake8-bandit
+    "T20",  # flake8-print
+]
+ignore = [
+    "S101",  # assert：断言是本项目的验收手段，由测试文件显式放行
+    # 本项目文档与注释全中文，全角标点为有意使用，不视为易混淆字符
+    "RUF001",
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S108", "T20"]
+"scripts/**" = ["T20", "S603", "S607"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["forgepilot"]
+
+# ---------------------------------------------------------------------------
+# mypy
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+packages = ["forgepilot"]
+plugins = ["pydantic.mypy"]
+strict = true
+warn_unreachable = true
+show_error_codes = true
+pretty = true
+
+[[tool.mypy.overrides]]
+module = ["boto3.*", "botocore.*"]
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------------------
+# pytest
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra --strict-markers --strict-config"
+markers = [
+    "edge: proposal §3.3 边界场景用例（EDGE-01~26）",
+    "perf: proposal §3.2 性能基线用例（PERF-01~10）",
+    "slow: 耗时较长的用例，不进 PR 快检",
+]
+
+[tool.coverage.run]
+source = ["forgepilot"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
