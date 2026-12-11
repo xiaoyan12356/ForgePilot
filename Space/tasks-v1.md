@@ -11,6 +11,7 @@
 | 任务总数 | **40 个任务**，切分为 **11 个批次（波次）** |
 | 覆盖范围 | M1~M10 全部模块 · AC-01~AC-17 · PERF-01~PERF-10 · EDGE-01~EDGE-26 · X1~X13 红线巡检 |
 | 产出形态 | Python monorepo（`src/forgepilot/{api,domain,orchestration,host,adapters}`）+ PostgreSQL + 对象存储 + Cordis 插件容器 |
+| 前端 | `web/`（React 19 + TypeScript + Vite）。design D5 原定「本期不交付」，现按要求提前实现；后端查询接口族（Task 12）未落地，前端暂以本地假数据回退 |
 | 上游状态 | proposal §5.2 **B3~B6 尚未拍板**；本文件按 §附「未决决策对任务的影响」中的默认假设推进，假设变更只需改对应任务的「追溯」行 |
 | 下游产出 | 实现完成后逐条勾验本文件的验收标准；全绿才算 Done（sdd-template §9「Done → 回写」） |
 
@@ -1469,6 +1470,7 @@ L10 验收收口（3）        T37  T38  T40
 | v1.3 | 2026-12-10 | **Task 3 已实施并勾验**（7 条验收标准全过）；Task 15 输出路径改为 `adapters/pl_ai.py`（避开 `adapters/model.py` 同名冲突） | — |
 | v1.4 | 2026-12-10 | **Task 4 已实施并勾验**（6 条验收标准全过）；新增「需回填上游文档的偏差」表 D-1~D-3 | — |
 | v1.5 | 2026-12-10 | **Task 5/6/7/8/27 已实施并勾验**（L2 批次收官，5 个任务共 32 条验收标准全过）；偏差表补 D-4（refresh token 无处存哈希）、D-5（trace_id 列缺失） | — |
+| v1.8 | 2026-12-11 | 新增 `web/` 前端（React + TypeScript + Vite）：设计系统移植、API 客户端与假数据回退、登录/Agent/我的 Bug/工单详情五态/设置页、四个弹窗；CI 增前端 job（lint/typecheck/build）；真实 Chrome 冒烟 8/8 通过 | — |
 | v1.7 | 2026-12-10 | **Task 17 已实施并勾验**（初筛服务与就绪判定，8 条验收标准全过） | — |
 | v1.6 | 2026-12-10 | **Task 9/10/16/34 已实施并勾验**（L3 批次收官，M3 里程碑收口，4 个任务共 29 条验收标准全过）；偏差表补 D-6（外部驱动流转通道）、D-7（AC-02 扫描需区分 UPDATE/INSERT） | — |
 | v2 | — | 待 proposal B3~B6 拍板后回填：① B3 权限组名落到 Task 6 / T15 ② B4 标注集规模落到 Task 39 ③ B5 TAPD 状态枚举落到 Task 9 / T36 ④ B6 排期落到 §3.4 | — |

@@ -167,3 +167,21 @@ jobs:
       # pip-audit 无严重级别过滤，任一漏洞即非零退出；严于「CVSS ≥ 7.0 条目数 = 0」
       - run: pip-audit --require-hashes -r requirements.lock
       - run: pip-audit --require-hashes -r requirements-dev.lock
+
+  web:
+    name: 前端（lint / typecheck / build）
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build

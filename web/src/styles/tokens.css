@@ -1,0 +1,32 @@
+/* 设计变量 —— 与原型 index.html 的 :root 保持一致（视觉基准单一来源） */
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #fafbfc;
+  --surface-3: #f2f3f5;
+  --border: #e7e9ed;
+  --border-2: #dde0e6;
+  --text: #1b1f26;
+  --text-2: #5b6472;
+  --text-3: #8d95a3;
+  --primary: #4b5bf0;
+  --primary-2: #3a4be0;
+  --primary-w: #eef0fe;
+  --green: #12a150;
+  --green-w: #e9f7ef;
+  --amber: #d9820b;
+  --amber-w: #fdf3e4;
+  --purple: #7a5af8;
+  --purple-w: #f2eefe;
+  --blue: #2b7fff;
+  --blue-w: #eaf2ff;
+  --red: #e5484d;
+  --red-w: #fdedee;
+  --radius: 12px;
+  --radius-sm: 8px;
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow: 0 2px 8px rgba(16, 24, 40, 0.06), 0 12px 32px rgba(16, 24, 40, 0.06);
+  --shadow-lg: 0 8px 24px rgba(16, 24, 40, 0.1), 0 32px 64px rgba(16, 24, 40, 0.14);
+  --mono: 'SF Mono', ui-monospace, Menlo, Consolas, 'Roboto Mono', monospace;
+  --sidebar-w: 216px;
+}
