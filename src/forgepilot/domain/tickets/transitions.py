@@ -16,9 +16,17 @@ design §4.6 的原始表::
 其余组合显式标记为「非合法转换」。这样 ``TRANSITIONS`` 可直接枚举，新增状态或命令时
 漏掉的组合会以「缺项」的形式暴露，而不是静默落到「未命中」。
 
-另有一张 **``EXTERNAL_TRANSITIONS``** —— TAPD 同步驱动的状态变更走另一条通道
-（design §2.3.7 的映射表）。两类流转都由本模块声明，**状态写入始终只有一个出口**
-（:mod:`forgepilot.domain.tickets.state_machine`）。
+本模块一共声明**三条通道**，它们共用同一张状态图：
+
+============  ==========================================  ==========================
+通道          合法性判据                                  触发者
+============  ==========================================  ==========================
+命令          :data:`TRANSITIONS`（命令 → 目标状态）        客户端（5 个封闭命令）
+外部          :data:`EXTERNAL_TRANSITIONS`（TAPD 映射）     TAPD 同步作业
+事件          :data:`STATE_GRAPH`（design §2.3.1 状态图）   领域事件（如 ``ticket.triaged``）
+============  ==========================================  ==========================
+
+**状态写入始终只有一个出口**（:mod:`forgepilot.domain.tickets.state_machine`）。
 
 > **不要用 ``StrEnum`` 的成员做字典键**：``enum.Enum.__hash__`` 基于成员**名字**而非值，
 > ``Command.MERGE`` 与字符串 ``"merge"`` 哈希不同，查表会全部落空。
@@ -68,6 +76,8 @@ class EffectKind(StrEnum):
     OPEN_ROUND = "open_round"
     #: 向其它模块发命令事件（``command.<命令名>``）
     EMIT_COMMAND_EVENT = "emit_command_event"
+    #: 清空初筛结论（``triage_state`` 回到 pending），等待重新初筛
+    RESET_TRIAGE = "reset_triage"
 
 
 @dataclass(frozen=True)
@@ -157,21 +167,30 @@ _LEGAL: dict[tuple[str, str], Transition] = {
         from_status=NEED_INFO,
         command=SUBMIT_MISSING_INFO,
         to_status=ANALYZING,
-        effects=(Effect(EffectKind.EMIT_COMMAND_EVENT),),
+        effects=(
+            Effect(EffectKind.EMIT_COMMAND_EVENT),
+            Effect(EffectKind.RESET_TRIAGE),
+        ),
         reason="补充信息后重新初筛",
     ),
     (ANALYZING, RE_TRIAGE): Transition(
         from_status=ANALYZING,
         command=RE_TRIAGE,
         to_status=ANALYZING,
-        effects=(Effect(EffectKind.EMIT_COMMAND_EVENT),),
+        effects=(
+            Effect(EffectKind.EMIT_COMMAND_EVENT),
+            Effect(EffectKind.RESET_TRIAGE),
+        ),
         reason="人工重跑初筛",
     ),
     (FAILED, RE_TRIAGE): Transition(
         from_status=FAILED,
         command=RE_TRIAGE,
         to_status=ANALYZING,
-        effects=(Effect(EffectKind.EMIT_COMMAND_EVENT),),
+        effects=(
+            Effect(EffectKind.EMIT_COMMAND_EVENT),
+            Effect(EffectKind.RESET_TRIAGE),
+        ),
         reason="失败后重跑初筛",
     ),
     (IN_REVIEW, REQUEST_CHANGES): Transition(
@@ -207,6 +226,40 @@ TRANSITIONS: Mapping[tuple[str, str], Transition] = {
 
 
 # --------------------------------------------------------------------------
+# 工单状态图（design §2.3.1）—— 领域事件驱动通道的判据
+# --------------------------------------------------------------------------
+#: design §2.3.1「工单状态机」的状态图。**合法流转的唯一事实源** ——
+#: 命令通道（:data:`TRANSITIONS`）的每一条边都必须是本图的子集，
+#: 由 ``tests/domain/test_transitions.py`` 静态守住，两张表不会各说各话。
+#:
+#: design §2.3.1 的表格只列了「可转出到」，因此漏掉了 ``re_triage`` 的自环
+#: （§2.3.1b 里 ``re_triage`` 的结果状态是「分析中」）—— 这里补上。
+#:
+#: 事件通道的典型用途：``ticket.triaged`` 到达后，「分析中 → 待修复·已就绪 /
+#: 待修复·待补充 / 失败」这三条边既不是 5 个命令、也不是 TAPD 状态映射，
+#: 只在这张图里。
+STATE_GRAPH: Mapping[str, frozenset[str]] = {
+    ANALYZING: frozenset({ANALYZING, NEED_INFO, READY, FAILED}),
+    NEED_INFO: frozenset({ANALYZING}),
+    READY: frozenset({FIXING}),
+    FIXING: frozenset({IN_REVIEW, FAILED}),
+    IN_REVIEW: frozenset({DONE, FIXING}),
+    DONE: frozenset(),
+    FAILED: frozenset({ANALYZING, READY}),
+}
+
+
+def graph_transition_allowed(from_status: str, to_status: str) -> bool:
+    """状态图上的边是否合法（事件驱动通道的判据）。"""
+    return to_status in STATE_GRAPH.get(from_status, frozenset())
+
+
+def allowed_next_statuses(from_status: str) -> tuple[str, ...]:
+    """状态图上当前状态可转出到哪些状态。"""
+    return tuple(sorted(STATE_GRAPH.get(from_status, frozenset())))
+
+
+# --------------------------------------------------------------------------
 # 外部驱动的流转（TAPD 同步，design §2.3.7）
 # --------------------------------------------------------------------------
 #: TAPD 状态变化允许带来的本地状态变更。
@@ -216,6 +269,10 @@ TRANSITIONS: Mapping[tuple[str, str], Transition] = {
 #:   处理中（本地已在修复中）→ 修复中（外部执行标记）
 #: 注意 **待评审 → 已完成 不在此列**：design §2.3.7 明确要求「TAPD 关闭而本地是
 #: 待评审时不自动改本地状态」，只记冲突。
+#:
+#: 这张表**独立于** :data:`STATE_GRAPH`：TAPD 能做的事比状态图窄
+#: （例如状态图允许「待评审 → 已完成」，但那必须由 ``merge`` 命令或外部合入回读
+#: 触发，不能由 TAPD 的关闭动作顺手改掉）。
 EXTERNAL_TRANSITIONS: Mapping[tuple[str, str], str] = {
     (ANALYZING, IN_REVIEW): IN_REVIEW,
     (NEED_INFO, IN_REVIEW): IN_REVIEW,

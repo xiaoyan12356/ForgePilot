@@ -382,6 +382,26 @@ class OutboxEvent(Base):
     )
 
 
+class ProcessedEvent(Base):
+    """消费端去重记录（design §1.3.3「消费端幂等」/ Task 11）。
+
+    去重键是 **(消费者, event_id)** 而不是单独的 event_id —— 同一个事件可以被
+    多个消费者各处理一次，但同一个消费者对同一个事件只产生一次副作用。
+
+    这张表**不分区**：它只保留 7 天，由投递 worker 定期清理。
+    """
+
+    __tablename__ = "processed_events"
+
+    consumer: Mapped[str] = mapped_column(String(128), primary_key=True)
+    event_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    processed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (Index("ix_processed_events_processed_at", "processed_at"),)
+
+
 class ExecutionEnv(TimestampMixin, Base):
     """执行环境注册表（design §4.2.10）。"""
 

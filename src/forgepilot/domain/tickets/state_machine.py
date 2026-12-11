@@ -36,7 +36,9 @@ from forgepilot.domain.tickets.transitions import (
     EffectKind,
     Transition,
     allowed_commands,
+    allowed_next_statuses,
     external_transition_allowed,
+    graph_transition_allowed,
     lookup,
 )
 
@@ -44,6 +46,11 @@ from forgepilot.domain.tickets.transitions import (
 STATUS_CHANGED_EVENT = "ticket.status_changed"
 #: 命令事件前缀（design §1.3.1 用 ``command.start_repair`` 表示「M2 → M4」）
 COMMAND_EVENT_PREFIX = "command."
+
+#: 状态变更的三个通道（与 transitions 模块的三张判据表一一对应）
+SOURCE_COMMAND = "command"
+SOURCE_EXTERNAL = "external"
+SOURCE_EVENT = "event"
 
 
 @dataclass(frozen=True)
@@ -56,6 +63,7 @@ class TransitionOutcome:
     to_status: str
     round_no: int
     event_ids: tuple[uuid.UUID, ...]
+    source: str = SOURCE_COMMAND
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -137,7 +145,21 @@ class TicketStateMachine:
         emits_command = any(
             effect.kind is EffectKind.EMIT_COMMAND_EVENT for effect in transition.effects
         )
+        resets_triage = any(effect.kind is EffectKind.RESET_TRIAGE for effect in transition.effects)
         next_round = row.current_round + 1 if opens_round else row.current_round
+
+        values: dict[str, Any] = {
+            "status": transition.to_status,
+            "status_reason": transition.reason,
+            "current_round": next_round,
+            "version": row.version + 1,
+            "updated_at": func.now(),
+        }
+        if resets_triage:
+            # 重新初筛的命令（re_triage / submit_missing_info）先把上一轮结论清掉，
+            # 否则初筛消费端会因「已初筛过」而跳过，命令形同虚设
+            values["triage_state"] = "pending"
+            values["triage_gaps"] = []
 
         # 乐观锁写入：版本不匹配则影响行数为 0，直接判冲突
         result = cast(
@@ -145,13 +167,7 @@ class TicketStateMachine:
             await self._session.execute(
                 update(Ticket)
                 .where(Ticket.id == ticket_id, Ticket.version == row.version)
-                .values(
-                    status=transition.to_status,
-                    status_reason=transition.reason,
-                    current_round=next_round,
-                    version=row.version + 1,
-                    updated_at=func.now(),
-                )
+                .values(**values)
             ),
         )
         if result.rowcount == 0:
@@ -243,16 +259,7 @@ class TicketStateMachine:
 
         状态写入仍然只有这一个出口（design AC-02）。
         """
-        row = (
-            await self._session.execute(
-                select(Ticket.status, Ticket.version).where(Ticket.id == ticket_id)
-            )
-        ).one_or_none()
-        if row is None:
-            raise TicketNotFoundError(
-                f"工单 {ticket_id} 不存在", details={"ticket_id": str(ticket_id)}
-            )
-        current_status, current_version = row
+        current_status, current_version = await self._load_status(ticket_id)
         if current_version != expected_version:
             raise TicketVersionConflictError(
                 f"工单 {ticket_id} 已被并发修改，请重试",
@@ -278,8 +285,93 @@ class TicketStateMachine:
                 to_status=target_status,
                 round_no=0,
                 event_ids=(),
+                source=SOURCE_EXTERNAL,
             )
 
+        return await self._write_status(
+            ticket_id=ticket_id,
+            current_status=current_status,
+            current_version=current_version,
+            target_status=target_status,
+            reason=reason,
+            command="external_sync",
+            source=SOURCE_EXTERNAL,
+        )
+
+    async def apply_event_status(
+        self,
+        *,
+        ticket_id: uuid.UUID,
+        target_status: str,
+        reason: str,
+    ) -> TransitionOutcome:
+        """领域事件驱动的状态变更。
+
+        与命令通道、外部通道的差别只有**合法性判据**：这里查 design §2.3.1 的
+        :data:`STATE_GRAPH`。典型的三条边是「分析中 → 待修复·已就绪 /
+        待修复·待补充 / 失败」—— 它们既不是 5 个封闭命令，也不是 TAPD 状态映射，
+        只在状态图里。
+
+        目标状态与当前状态相同视为**空转**（幂等）：同一事件被重复投递时不产生
+        第二次副作用，也不发状态变更事件。
+        """
+        current_status, current_version = await self._load_status(ticket_id)
+        if current_status == target_status:
+            return TransitionOutcome(
+                ticket_id=ticket_id,
+                command="event",
+                from_status=current_status,
+                to_status=target_status,
+                round_no=0,
+                event_ids=(),
+                source=SOURCE_EVENT,
+            )
+        if not graph_transition_allowed(current_status, target_status):
+            raise TicketStateInvalidError(
+                f"状态流转不被允许：{current_status} → {target_status}",
+                details={
+                    "current_status": current_status,
+                    "target_status": target_status,
+                    "allowed_commands": list(allowed_commands(current_status)),
+                    "allowed_next_statuses": list(allowed_next_statuses(current_status)),
+                },
+            )
+
+        return await self._write_status(
+            ticket_id=ticket_id,
+            current_status=current_status,
+            current_version=current_version,
+            target_status=target_status,
+            reason=reason,
+            command="event",
+            source=SOURCE_EVENT,
+        )
+
+    # -- 内部 ----------------------------------------------------------------
+    async def _load_status(self, ticket_id: uuid.UUID) -> tuple[str, int]:
+        row = (
+            await self._session.execute(
+                select(Ticket.status, Ticket.version).where(Ticket.id == ticket_id)
+            )
+        ).one_or_none()
+        if row is None:
+            raise TicketNotFoundError(
+                f"工单 {ticket_id} 不存在", details={"ticket_id": str(ticket_id)}
+            )
+        return row.status, row.version
+
+    async def _write_status(
+        self,
+        *,
+        ticket_id: uuid.UUID,
+        current_status: str,
+        current_version: int,
+        target_status: str,
+        reason: str,
+        command: str,
+        source: str,
+    ) -> TransitionOutcome:
+        """落状态 + 发状态变更事件（同事务）。"""
         result = cast(
             "CursorResult[Any]",
             await self._session.execute(
@@ -312,6 +404,7 @@ class TicketStateMachine:
                     "from": current_status,
                     "to": target_status,
                     "reason": reason,
+                    "source": source,
                 },
                 trace_id=current_trace_id(),
                 created_at=datetime.now(UTC),
@@ -320,11 +413,12 @@ class TicketStateMachine:
         )
         return TransitionOutcome(
             ticket_id=ticket_id,
-            command="external_sync",
+            command=command,
             from_status=current_status,
             to_status=target_status,
             round_no=0,
             event_ids=(event_id,),
+            source=source,
         )
 
 

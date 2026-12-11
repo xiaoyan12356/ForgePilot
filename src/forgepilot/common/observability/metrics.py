@@ -60,6 +60,30 @@ TASK_WAIT_TIME = Histogram(
     buckets=(1, 5, 10, 30, 60, 300, 900),
 )
 
+# --- 事件层 -----------------------------------------------------------------
+OUTBOX_DISPATCH = Counter(
+    "forgepilot_outbox_dispatch_total",
+    "outbox 事件投递总数",
+    ("event_type", "outcome"),
+)
+
+OUTBOX_DISPATCH_LATENCY = Histogram(
+    "forgepilot_outbox_dispatch_latency_seconds",
+    "事件从写入 outbox 到投递完成的延迟",
+    ("event_type",),
+    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60),
+)
+
+
+def observe_outbox_dispatch(event_type: str, outcome: str) -> None:
+    with contextlib.suppress(Exception):
+        OUTBOX_DISPATCH.labels(event_type=event_type, outcome=outcome).inc()
+
+
+def observe_outbox_dispatch_latency(event_type: str, latency_seconds: float) -> None:
+    with contextlib.suppress(Exception):
+        OUTBOX_DISPATCH_LATENCY.labels(event_type=event_type).observe(latency_seconds)
+
 
 def observe_step(ticket_no: str, round_no: int, step: str, duration_seconds: float) -> None:
     """记录一个任务步骤的耗时。"""

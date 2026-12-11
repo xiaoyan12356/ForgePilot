@@ -29,7 +29,12 @@ LOG_FIELDS = (
 
 
 class JsonFormatter(logging.Formatter):
-    """把日志记录格式化成一行 JSON。"""
+    """把日志记录格式化成一行 JSON。
+
+    输出字段**固定为** design §7.1 的九个 —— 不多不少，因此每行日志的
+    schema 一致、可被同一套查询消费。附加信息走 ``event`` / ``error_code``
+    或告警回调，不塞进日志行。
+    """
 
     def format(self, record: logging.LogRecord) -> str:
         from forgepilot.common.trace import current_request_id

@@ -18,6 +18,8 @@ from forgepilot.adapters.db import Base
 from tests.fixtures.db import run_migrations
 
 # design §4.2 的 14 张业务表 + Alembic 版本表
+# processed_events 是 Task 11 补的消费端去重表 —— design §4.2 未列，
+# 与 0002 补 trace_id 列同性质（实现需要才补）
 EXPECTED_TABLES = {
     "alembic_version",
     "audit_logs",
@@ -29,6 +31,7 @@ EXPECTED_TABLES = {
     "opinions",
     "outbox_events",
     "principals",
+    "processed_events",
     "prs",
     "tasks",
     "ticket_rounds",
