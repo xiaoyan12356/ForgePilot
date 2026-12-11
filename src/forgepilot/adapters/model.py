@@ -47,21 +47,25 @@ class ModelAdapter(RestAdapter):
     policy: ClassVar[AdapterPolicy] = AdapterPolicy(
         max_retries=3,
         circuit=CircuitConfig(failure_threshold=5),
+        # 模型调用没有副作用，重试天然幂等（design §8.3 的幂等前提自动满足）
+        retry_requires_idempotency=False,
     )
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._breakers: dict[tuple[str, str], CircuitBreaker] = {}
 
-    def _breaker_for(self, request: Any) -> CircuitBreaker:
-        provider = getattr(request, "provider", "")
-        model = getattr(request, "model", "")
+    def breaker_for(self, provider: str, model: str) -> CircuitBreaker:
+        """取 (provider, model) 维度上的熔断器（design §8.4 的粒度）。"""
         key = (provider, model)
         breaker = self._breakers.get(key)
         if breaker is None:
             breaker = CircuitBreaker(f"{self.name}:{provider}:{model}", self._policy.circuit)
             self._breakers[key] = breaker
         return breaker
+
+    def _breaker_for(self, request: Any) -> CircuitBreaker:
+        return self.breaker_for(getattr(request, "provider", ""), getattr(request, "model", ""))
 
     @property
     def health(self) -> Health:

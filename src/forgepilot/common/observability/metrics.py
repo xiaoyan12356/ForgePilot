@@ -1,0 +1,82 @@
+"""指标（design §7.1 的三层）。
+
+三层：
+
+1. **请求层**：QPS / 时延分位 / 错误码分布
+2. **任务层**：队列深度 / 等待时长 / **各步耗时** / 失败率
+3. **依赖层**：适配器熔断状态 / CI 时长 / 模型时延与 token 用量
+
+任务层的各步耗时带 ``ticket_no`` 标签，因此可以**按工单号查出一条任务的完整耗时分解**。
+"""
+
+from __future__ import annotations
+
+import contextlib
+
+from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
+
+from forgepilot.adapters.metrics import (  # noqa: F401 - 依赖层指标在此统一暴露
+    MODEL_CALLS_TOTAL,
+    MODEL_LATENCY,
+    MODEL_TOKENS_TOTAL,
+)
+
+# --- 请求层 ---------------------------------------------------------------
+HTTP_REQUESTS = Counter(
+    "forgepilot_http_requests_total",
+    "HTTP 请求总数",
+    ("method", "path", "status"),
+)
+
+HTTP_LATENCY = Histogram(
+    "forgepilot_http_request_duration_seconds",
+    "HTTP 请求耗时",
+    ("method", "path"),
+    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
+)
+
+# --- 任务层 ---------------------------------------------------------------
+TASK_STEP_DURATION = Histogram(
+    "forgepilot_task_step_duration_seconds",
+    "任务各步耗时（带 ticket_no 标签，可查单条任务的耗时分解）",
+    ("ticket_no", "round", "step"),
+    buckets=(0.5, 1, 2.5, 5, 10, 20, 40, 80, 160, 600, 1800),
+)
+
+TASK_QUEUE_DEPTH = Gauge(
+    "forgepilot_task_queue_depth",
+    "任务队列深度",
+)
+
+TASK_TOTAL = Counter(
+    "forgepilot_tasks_total",
+    "任务总数",
+    ("status",),
+)
+
+TASK_WAIT_TIME = Histogram(
+    "forgepilot_task_wait_seconds",
+    "任务排队等待时长",
+    buckets=(1, 5, 10, 30, 60, 300, 900),
+)
+
+
+def observe_step(ticket_no: str, round_no: int, step: str, duration_seconds: float) -> None:
+    """记录一个任务步骤的耗时。"""
+    with contextlib.suppress(Exception):
+        TASK_STEP_DURATION.labels(ticket_no=ticket_no, round=str(round_no), step=step).observe(
+            duration_seconds
+        )
+
+
+def observe_task(status: str) -> None:
+    with contextlib.suppress(Exception):
+        TASK_TOTAL.labels(status=status).inc()
+
+
+def render_prometheus(registry: CollectorRegistry | None = None) -> str:
+    """渲染 Prometheus 文本格式（/metrics 端点用）。"""
+    from prometheus_client import REGISTRY as DEFAULT_REGISTRY
+    from prometheus_client import generate_latest
+
+    return generate_latest(registry or DEFAULT_REGISTRY).decode("utf-8")

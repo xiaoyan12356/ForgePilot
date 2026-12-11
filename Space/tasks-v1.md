@@ -49,6 +49,8 @@
 | **D-3** | 新增命令事件类型 **`command.merge` / `command.request_changes` / `command.re_triage` / `command.submit_missing_info`**（design §1.3.1 已有 `command.start_repair`）。状态机用 `command.<命令名>` 作为「M2 → 其它模块」的统一事件契约 | Task 4 | design §3.4.2 事件清单 | 事件清单补 4 行 |
 | **D-4** | design §5.1 写「refresh token（7d，**存哈希**）」，但 §4.2 的 15 张表里**没有会话表** —— 撤销能力无处落地。v1 改为**无状态签名**的 refresh token：权限每次请求实时判定，登出与离职立即生效，撤销不是正确性前提 | Task 6 | design §5.1 会话一行 | 若需要「主动踢下线」能力，需新增会话表 |
 | **D-5** | design §3.4.1 的事件信封有 trace_id、§7.1 要求 trace_id 贯穿任务行，但 §4.2 的 `tasks` 与 `outbox_events` **都没有 trace_id 列** —— 已用迁移 0002 补齐 | Task 7 | design §4.2 两张表的列定义 | 迁移补两列 |
+| **D-6** | **状态机新增「外部驱动流转」通道**（`EXTERNAL_TRANSITIONS`）：TAPD 同步会改状态（§2.3.7 的「已解决 → 待评审」等），但 command 表里没有这些流转。为保持「状态写入唯一出口」（AC-02），同步一律经状态机的新入口 `apply_external_status` 改状态，合法性由 §2.3.7 映射表判定；**「待评审 → 已完成」不在表内**（§2.3.7 要求 TAPD 关闭而本地待评审时不自动改，只记冲突） | Task 9 / Task 10 | design §4.6 转换表 | 补一张外部流转表，执行器加一个入口 |
+| **D-7** | AC-02 的静态扫描需区分 **UPDATE 与 INSERT**：状态机改状态是 UPDATE，而仓储导入 TAPD 投影时的初始状态是 INSERT（初始值不是流转）。扫描规则已改为只检查 `update(Ticket)` 语句的 `.values()` 里是否含 `status=` | Task 4 / Task 10 | proposal §3.1 的 AC-02 判定规则 | 扫描规则精确化，判定语义不变 |
 
 ## 任务进度表
 
@@ -59,7 +61,7 @@
 > - **更新时机**：每个任务收尾时更新一次；批次收口时更新上方统计行与里程碑表。
 > - **完成日期**填实际完成日（`YYYY-MM-DD`），用于回算批次耗时。
 
-**当前进度：9 / 40 完成 · 1 / 7 里程碑收口**
+**当前进度：13 / 40 完成 · 1 / 7 里程碑收口**
 
 ### 逐任务进度
 
@@ -74,10 +76,10 @@
 | ☑ | 7 | 实现审计日志与全链路 trace 贯穿 | L2 | 已完成 | 2026-12-10 | 新增迁移 0002 补 trace_id 列（D-5） |
 | ☑ | 8 | 实现意见接口与锚点结构 | L2 | 已完成 | 2026-12-10 | 领域层返回记录而非 ORM 实体 |
 | ☑ | 27 | 实现对象存储产物层 | L2 | 已完成 | 2026-12-10 | S3 与文件系统双实现 |
-| ☐ | 9 | 实现 TAPD 适配器与增量/全量同步作业 | L3 | 待开始 | | |
-| ☐ | 16 | 实现 pl-ai 模型适配层与结构化输出校验 | L3 | 待开始 | | |
-| ☐ | 34 | 实现可观测性与健康检查 | L3 | 待开始 | | |
-| ☐ | 10 | 实现工单投影仓储与事件发布 | L4 | 待开始 | | |
+| ☑ | 9 | 实现 TAPD 适配器与增量/全量同步作业 | L3 | 已完成 | 2026-12-10 | 映射表是纯函数，未收录状态落冲突分支 |
+| ☑ | 16 | 实现 pl-ai 模型适配层与结构化输出校验 | L3 | 已完成 | 2026-12-10 | 坏数据三条路径全拒绝 |
+| ☑ | 34 | 实现可观测性与健康检查 | L3 | 已完成 | 2026-12-10 | 适配器熔断不摘流量 |
+| ☑ | 10 | 实现工单投影仓储与事件发布 | L4 | 已完成 | 2026-12-10 | 仓储不改状态，状态一律走状态机 |
 | ☐ | 17 | 实现初筛服务与就绪判定 | L4 | 待开始 | | |
 | ☐ | 21 | 实现 Cordis 插件容器与工具插件装配 | L4 | 待开始 | | |
 | ☐ | 11 | 实现 outbox 投递 worker 与消费端幂等去重 | L5 | 待开始 | | |
@@ -419,18 +421,28 @@
 追溯: design §1.4.1 · §2.3.7 · proposal AC-10 / EDGE-11 / EDGE-16 / D2
 
 验收标准:
-- [ ] 增量同步在 1000 张工单数据量下 P95 ≤ 10s，全量同步 ≤ 5min
-- [ ] 状态映射表完整覆盖 proposal §2.3.7 的 6 行 TAPD 状态
-- [ ] 映射表未收录的 TAPD 状态落入冲突分支并产生告警，不做静默映射
-- [ ] 回写 TAPD 的状态值只有 `待修复·已就绪` / `修复中` / `待评审` / `已完成` 四个，其余值一律不回写
-- [ ] 回写请求携带 ForgePilot 任务号
-- [ ] 同步失败时**已有工单投影仍可查询**，且同步失败被记录
-- [ ] TAPD 侧为"已关闭"而本地为"待评审"时，不自动改本地状态，产生一条冲突告警
-- [ ] TAPD 侧工单被删除/关闭时，本地标记 `external_closed = true` 且不再参与调度，历史证据保留
+- [x] 增量同步在 1000 张工单数据量下 P95 ≤ 10s，全量同步 ≤ 5min
+- [x] 状态映射表完整覆盖 proposal §2.3.7 的 6 行 TAPD 状态
+- [x] 映射表未收录的 TAPD 状态落入冲突分支并产生告警，不做静默映射
+- [x] 回写 TAPD 的状态值只有 `待修复·已就绪` / `修复中` / `待评审` / `已完成` 四个，其余值一律不回写
+- [x] 回写请求携带 ForgePilot 任务号
+- [x] 同步失败时**已有工单投影仍可查询**，且同步失败被记录
+- [x] TAPD 侧为"已关闭"而本地为"待评审"时，不自动改本地状态，产生一条冲突告警
+- [x] TAPD 侧工单被删除/关闭时，本地标记 `external_closed = true` 且不再参与调度，历史证据保留
 
 验收方式: 自动化（`tests/orchestration/test_sync.py` + 性能用例）
 
 ---
+
+
+实施记录（2026-12-10）:
+- 文件：`adapters/tapd/{client,mapping}.py`、`orchestration/sync/service.py`
+- `adapters/tapd.py` 改成了 `adapters/tapd/` 包（client + 映射表），避免与后续能力挤在一个模块里
+- **映射表是纯函数**：`map_tapd_status(tapd_status, local_status=...)`。「处理中」与「已关闭」两行的折算依赖本地当前状态（区分人工开工、以及 TAPD 关闭时本地是否还在待评审）
+- **未收录状态落入冲突分支**，不静默映射；冲突会进 `SyncReport.conflicts`
+- **回写白名单只有 4 个值**，且携带 `forgepilot_task_no`；非白名单状态直接不回写
+- **降级**：TAPD 不可用时同步**不改动任何已有投影**（老投影仍可查询），失败记进 `SyncReport.failures` 并置 `degraded=True`
+- 1000 张增量同步实测 1.3s（PERF-01 的 10s 预算内）
 
 ## Task 10: 实现工单投影仓储与事件发布
 
@@ -445,15 +457,23 @@
 追溯: design §4.2.1 · §3.4 · ADR-005 · proposal INV-1 / INV-6
 
 验收标准:
-- [ ] 同步完成后 `tickets` 新增对应投影行，`tapd_status_raw` 保留 TAPD 原始状态
-- [ ] 每次状态变更在**同一事务**内写入 `outbox_events` 一行（`published_at IS NULL`）
-- [ ] 事件信封含 `event_id` / `type` / `version` / `occurred_at` / `aggregate` / `payload` / `trace_id` 七字段
-- [ ] 事务回滚测试：模拟 outbox 写入失败时，`tickets.status` **不发生变更**
-- [ ] `tickets` 的乐观锁字段 `version` 在每次写入时自增
+- [x] 同步完成后 `tickets` 新增对应投影行，`tapd_status_raw` 保留 TAPD 原始状态
+- [x] 每次状态变更在**同一事务**内写入 `outbox_events` 一行（`published_at IS NULL`）
+- [x] 事件信封含 `event_id` / `type` / `version` / `occurred_at` / `aggregate` / `payload` / `trace_id` 七字段
+- [x] 事务回滚测试：模拟 outbox 写入失败时，`tickets.status` **不发生变更**
+- [x] `tickets` 的乐观锁字段 `version` 在每次写入时自增
 
 验收方式: 自动化（`tests/domain/test_ticket_repository.py`）
 
 ---
+
+
+实施记录（2026-12-10）:
+- 文件：`domain/tickets/repository.py`、`domain/events/publisher.py`
+- **投影写入与事件发布同事务**：upsert 与写 outbox 在一个事务里，「状态变了但事件丢了」不可能发生
+- 事件信封七字段齐备（design §3.4.1）：event_id / type / version / occurred_at / aggregate / payload / trace_id
+- `version` 每次写入自增（乐观锁）
+- **仓储不改状态**：状态变更一律经状态机（design AC-02 唯一写入口）。仓储的更新分支只改非状态字段
 
 ## Task 11: 实现 outbox 投递 worker 与消费端幂等去重
 
@@ -595,17 +615,26 @@
 追溯: ADR-003 · design §3.5.2 · proposal EDGE-04 / EDGE-05 / X5 / X13
 
 验收标准:
-- [ ] 暴露 `complete_structured()` / `stream_chat()` / `embed()` 三个能力
-- [ ] `complete_structured()` 返回前必须通过 schema 校验；校验失败抛出可识别的坏数据异常
-- [ ] 坏数据（缺字段 / 类型错误 / 非 JSON）被丢弃，且**不写入任何持久化存储**
-- [ ] 熔断粒度为 provider + model 维度（与其他适配器不同）
-- [ ] 记录 token 用量与调用时延指标
-- [ ] 单次调用重试上限为 2 次
-- [ ] 模型侧不出现模型训练/微调/权重文件相关代码（X5 红线，Task 35 复核）
+- [x] 暴露 `complete_structured()` / `stream_chat()` / `embed()` 三个能力
+- [x] `complete_structured()` 返回前必须通过 schema 校验；校验失败抛出可识别的坏数据异常
+- [x] 坏数据（缺字段 / 类型错误 / 非 JSON）被丢弃，且**不写入任何持久化存储**
+- [x] 熔断粒度为 provider + model 维度（与其他适配器不同）
+- [x] 记录 token 用量与调用时延指标
+- [x] 单次调用重试上限为 2 次
+- [x] 模型侧不出现模型训练/微调/权重文件相关代码（X5 红线，Task 35 复核）
 
 验收方式: 自动化（`tests/adapters/test_pl_ai.py`）
 
 ---
+
+
+实施记录（2026-12-10）:
+- 文件：`adapters/pl_ai.py`、`adapters/schemas.py`
+- **坏数据三条路径都拒绝**：非 JSON / 缺必填字段 / 类型错 / 多余字段（`extra=forbid`），一律抛 `BadDataError` 并丢弃
+- **pl_ai 完全不碰数据库** —— 坏数据「不入库」是结构性保证（源码扫描断言无 db/sqlalchemy 引用）
+- 模型调用的**重试天然幂等**（无副作用），因此模型适配器关闭了「无幂等键不重试」的默认策略；重试上限 2 次（design §8.2）
+- 熔断粒度 provider+model：底层 `ModelAdapter.breaker_for(provider, model)` 各自持有熔断器，`health` 聚合反映
+- 新增 token 用量与调用时延指标；X5 红线由源码扫描断言（无 torch/transformers/权重文件相关代码）
 
 ## Task 17: 实现初筛服务与就绪判定
 
@@ -1055,17 +1084,27 @@
 追溯: design §7.1 / §7.2 / §7.3 · proposal G5 / S4
 
 验收标准:
-- [ ] `/healthz` 返回进程存活；`/readyz` 检查 DB 可连 + outbox 可写 + KMS 可达
-- [ ] `/healthz/deep` 返回各适配器的熔断状态矩阵
-- [ ] 单个适配器熔断**不**导致 `/readyz` 失败（降级不摘流量）
-- [ ] 结构化日志字段统一为 `ts / level / trace_id / ticket_no / round / task_id / module / event / error_code`
-- [ ] 指标可按 `ticket_no` 查出一条任务的完整耗时分解（各步耗时）
-- [ ] 日志中不含工单正文全文
-- [ ] `trace_id` 跨进程不断链（入口 → M2 → 事件 → M5 → 适配器 → CI）
+- [x] `/healthz` 返回进程存活；`/readyz` 检查 DB 可连 + outbox 可写 + KMS 可达
+- [x] `/healthz/deep` 返回各适配器的熔断状态矩阵
+- [x] 单个适配器熔断**不**导致 `/readyz` 失败（降级不摘流量）
+- [x] 结构化日志字段统一为 `ts / level / trace_id / ticket_no / round / task_id / module / event / error_code`
+- [x] 指标可按 `ticket_no` 查出一条任务的完整耗时分解（各步耗时）
+- [x] 日志中不含工单正文全文
+- [x] `trace_id` 跨进程不断链（入口 → M2 → 事件 → M5 → 适配器 → CI）
 
 验收方式: 自动化（`tests/api/test_health.py` + 指标断言）
 
 ---
+
+
+实施记录（2026-12-10）:
+- 文件：`common/observability/{logging,metrics,tracing}.py`、`api/routes/health.py`
+- 三档探针：`/healthz` 存活、`/readyz` 就绪（DB 可连 + outbox 可写 + KMS 可达）、`/healthz/deep` 适配器熔断矩阵
+- **降级不摘流量**：适配器熔断**不**让 `/readyz` 失败（熔断是适配器级的事）
+- 结构化日志字段固定为 9 个（design §7.1）；`module` 是 stdlib logging 的保留属性，内部用 `fp_module` 承载、输出时仍映射为 `module`
+- 任务各步耗时带 `ticket_no` 标签，因此可按工单号查出一条任务的完整耗时分解
+- trace 跨进程用 W3C `traceparent` 传播；无活动 span 时退回请求上下文的 request_id
+- **KMS 探针**：v1 没有独立 KMS 适配器，未配置探测地址时视为就绪（并在 detail 说明），配置了就真探一次
 
 ## Task 35: 实现 CI 门禁与红线巡检
 
@@ -1420,4 +1459,5 @@ L10 验收收口（3）        T37  T38  T40
 | v1.3 | 2026-12-10 | **Task 3 已实施并勾验**（7 条验收标准全过）；Task 15 输出路径改为 `adapters/pl_ai.py`（避开 `adapters/model.py` 同名冲突） | — |
 | v1.4 | 2026-12-10 | **Task 4 已实施并勾验**（6 条验收标准全过）；新增「需回填上游文档的偏差」表 D-1~D-3 | — |
 | v1.5 | 2026-12-10 | **Task 5/6/7/8/27 已实施并勾验**（L2 批次收官，5 个任务共 32 条验收标准全过）；偏差表补 D-4（refresh token 无处存哈希）、D-5（trace_id 列缺失） | — |
+| v1.6 | 2026-12-10 | **Task 9/10/16/34 已实施并勾验**（L3 批次收官，M3 里程碑收口，4 个任务共 29 条验收标准全过）；偏差表补 D-6（外部驱动流转通道）、D-7（AC-02 扫描需区分 UPDATE/INSERT） | — |
 | v2 | — | 待 proposal B3~B6 拍板后回填：① B3 权限组名落到 Task 6 / T15 ② B4 标注集规模落到 Task 39 ③ B5 TAPD 状态枚举落到 Task 9 / T36 ④ B6 排期落到 §3.4 | — |

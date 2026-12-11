@@ -344,18 +344,46 @@ async def test_status_and_events_are_written_atomically(
 # ---------------------------------------------------------------------------
 # 唯一写入口（AC-02）
 # ---------------------------------------------------------------------------
+def _values_arguments(text: str, start: int) -> str | None:
+    """取出 ``start`` 之后第一个 ``.values(...)`` 的实参文本。"""
+    marker = text.find(".values(", start)
+    if marker == -1:
+        return None
+    index = marker + len(".values(")
+    depth = 1
+    collected: list[str] = []
+    while index < len(text) and depth > 0:
+        char = text[index]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                break
+        collected.append(char)
+        index += 1
+    return "".join(collected)
+
+
 def _writes_ticket_status(text: str) -> bool:
-    """判定一个文件是否写了 ``tickets.status``。
+    """判定一个文件是否**改写**了 ``tickets.status``。
 
     覆盖三种写法：原生 SQL、ORM 的 ``tickets.update(...)``、SQLAlchemy Core 的
     ``update(Ticket)``。**Core 写法必须一并覆盖** —— 否则「唯一写入口」的静态扫描
     会扫不到真正的写入点，AC-02 就变成空判。
+
+    只看 ``UPDATE`` 的实参：``INSERT`` 时写入的初始状态**不是流转**，不算写入口
+    （仓储导入 TAPD 投影时的初始状态就是这种情况）。
     """
     if re.search(r"UPDATE\s+tickets\s+SET\s+status", text, re.IGNORECASE):
         return True
     if re.search(r"tickets\.update\([^)]*status", text, re.IGNORECASE):
         return True
-    return bool(re.search(r"update\(\s*Ticket\s*\)", text) and re.search(r"status\s*=", text))
+    for match in re.finditer(r"update\(\s*Ticket\s*\)", text):
+        arguments = _values_arguments(text, match.end())
+        if arguments and re.search(r"\bstatus\s*=", arguments):
+            return True
+    return False
 
 
 def test_status_has_a_single_write_entry_point() -> None:

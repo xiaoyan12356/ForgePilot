@@ -24,6 +24,7 @@ from sqlalchemy import CursorResult, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from forgepilot.adapters.db.models import OutboxEvent, Ticket, TicketRound
+from forgepilot.common.trace import current_trace_id
 from forgepilot.domain.errors import (
     InvalidCommandError,
     TicketNotFoundError,
@@ -35,6 +36,7 @@ from forgepilot.domain.tickets.transitions import (
     EffectKind,
     Transition,
     allowed_commands,
+    external_transition_allowed,
     lookup,
 )
 
@@ -223,6 +225,106 @@ class TicketStateMachine:
             to_status=transition.to_status,
             round_no=next_round,
             event_ids=tuple(event_ids),
+        )
+
+    async def apply_external_status(
+        self,
+        *,
+        ticket_id: uuid.UUID,
+        target_status: str,
+        reason: str,
+        expected_version: int,
+    ) -> TransitionOutcome:
+        """外部驱动（TAPD 同步）的状态变更。
+
+        合法与否由 :data:`EXTERNAL_TRANSITIONS` 判定（design §2.3.7 的映射表）；
+        **不允许**的组合（例如「TAPD 关闭但本地在待评审」）抛
+        :class:`TicketStateInvalidError` —— 同步作业据此记冲突，**不自动改本地状态**。
+
+        状态写入仍然只有这一个出口（design AC-02）。
+        """
+        row = (
+            await self._session.execute(
+                select(Ticket.status, Ticket.version).where(Ticket.id == ticket_id)
+            )
+        ).one_or_none()
+        if row is None:
+            raise TicketNotFoundError(
+                f"工单 {ticket_id} 不存在", details={"ticket_id": str(ticket_id)}
+            )
+        current_status, current_version = row
+        if current_version != expected_version:
+            raise TicketVersionConflictError(
+                f"工单 {ticket_id} 已被并发修改，请重试",
+                details={
+                    "ticket_id": str(ticket_id),
+                    "expected_version": expected_version,
+                },
+            )
+        if not external_transition_allowed(current_status, target_status):
+            raise TicketStateInvalidError(
+                f"外部状态变更不被允许：{current_status} → {target_status}",
+                details={
+                    "current_status": current_status,
+                    "target_status": target_status,
+                    "allowed_commands": list(allowed_commands(current_status)),
+                },
+            )
+        if current_status == target_status:
+            return TransitionOutcome(
+                ticket_id=ticket_id,
+                command="external_sync",
+                from_status=current_status,
+                to_status=target_status,
+                round_no=0,
+                event_ids=(),
+            )
+
+        result = cast(
+            "CursorResult[Any]",
+            await self._session.execute(
+                update(Ticket)
+                .where(Ticket.id == ticket_id, Ticket.version == current_version)
+                .values(
+                    status=target_status,
+                    status_reason=reason,
+                    version=current_version + 1,
+                    updated_at=func.now(),
+                )
+            ),
+        )
+        if result.rowcount == 0:
+            raise TicketVersionConflictError(
+                f"工单 {ticket_id} 已被并发修改，请重试",
+                details={"ticket_id": str(ticket_id), "expected_version": current_version},
+            )
+
+        event_id = uuid.uuid4()
+        await self._session.execute(
+            insert(OutboxEvent).values(
+                event_id=event_id,
+                type=STATUS_CHANGED_EVENT,
+                version=1,
+                aggregate_type="ticket",
+                aggregate_id=str(ticket_id),
+                payload={
+                    "ticket_id": str(ticket_id),
+                    "from": current_status,
+                    "to": target_status,
+                    "reason": reason,
+                },
+                trace_id=current_trace_id(),
+                created_at=datetime.now(UTC),
+                attempts=0,
+            )
+        )
+        return TransitionOutcome(
+            ticket_id=ticket_id,
+            command="external_sync",
+            from_status=current_status,
+            to_status=target_status,
+            round_no=0,
+            event_ids=(event_id,),
         )
 
 

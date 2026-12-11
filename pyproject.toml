@@ -115,6 +115,11 @@ pretty = true
 module = ["boto3.*", "botocore.*"]
 ignore_missing_imports = true
 
+# OTLP exporter 是可选依赖：只有配置了采集端才需要
+[[tool.mypy.overrides]]
+module = ["opentelemetry.exporter.*"]
+ignore_missing_imports = true
+
 # ---------------------------------------------------------------------------
 # pytest
 # ---------------------------------------------------------------------------

@@ -17,6 +17,7 @@ from forgepilot.adapters.db.session import create_engine, create_session_factory
 from forgepilot.api.middleware.idempotency import IdempotencyMiddleware
 from forgepilot.api.middleware.trace import RequestIdMiddleware
 from forgepilot.api.routes import authz as authz_routes
+from forgepilot.api.routes import health as health_routes
 from forgepilot.api.routes import opinions as opinions_routes
 
 
@@ -57,9 +58,7 @@ def create_app(
 
     app.include_router(authz_routes.router)
     app.include_router(opinions_routes.router)
-
-    @app.get("/healthz")
-    async def healthz() -> dict[str, Any]:
-        return {"data": {"status": "ok"}}
+    # 健康与指标探针（design §7.2）：/healthz / /readyz / /healthz/deep / /metrics
+    app.include_router(health_routes.router)
 
     return app
