@@ -14,9 +14,11 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from forgepilot.adapters.db.session import create_engine, create_session_factory
+from forgepilot.api.errors import register_error_handlers
 from forgepilot.api.middleware.idempotency import IdempotencyMiddleware
 from forgepilot.api.middleware.trace import RequestIdMiddleware
 from forgepilot.api.routes import authz as authz_routes
+from forgepilot.api.routes import commands as commands_routes
 from forgepilot.api.routes import health as health_routes
 from forgepilot.api.routes import opinions as opinions_routes
 from forgepilot.api.routes import tasks as tasks_routes
@@ -74,8 +76,12 @@ def create_app(
     app.include_router(opinions_routes.router, prefix=API_PREFIX)
     app.include_router(tickets_routes.router, prefix=API_PREFIX)
     app.include_router(tasks_routes.router, prefix=API_PREFIX)
+    app.include_router(commands_routes.router, prefix=API_PREFIX)
     # 健康与指标探针（design §7.2）：/healthz / /readyz / /healthz/deep / /metrics
     # 健康探针不带前缀 —— 探针地址由编排系统直接访问，不经网关
     app.include_router(health_routes.router)
+
+    # 错误体统一成 design §3.1.6 的形状
+    register_error_handlers(app)
 
     return app

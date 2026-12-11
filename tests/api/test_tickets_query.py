@@ -101,7 +101,13 @@ async def _make_ticket(
 @pytest.fixture
 async def client(db_connection: AsyncConnection) -> AsyncIterator[httpx.AsyncClient]:
     """绑定在测试事务上的 API 客户端 —— 用例结束整体回滚。"""
-    factory = async_sessionmaker(bind=db_connection, expire_on_commit=False)
+    # create_savepoint：会话的 commit / rollback 只作用在外层事务里的保存点上，
+    # 外层事务仍由夹具统一回滚 —— 否则接口一提交就把用例数据提交掉了
+    factory = async_sessionmaker(
+        bind=db_connection,
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
     app = create_app(session_factory=factory)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as http_client:

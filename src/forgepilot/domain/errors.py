@@ -63,3 +63,53 @@ class TicketVersionConflictError(DomainError):
 
     error_code = "TICKET_VERSION_CONFLICT"
     http_status = 409
+
+
+class ForbiddenNotOwnerError(DomainError):
+    """非模块 owner 试图合入 / 返修（design §3.1.7 ``FORBIDDEN_NOT_OWNER``）。"""
+
+    error_code = "FORBIDDEN_NOT_OWNER"
+    http_status = 403
+
+
+class TaskAlreadyRunningError(DomainError):
+    """该单已有在途任务（design §3.1.7 ``TASK_ALREADY_RUNNING``、EDGE-08）。
+
+    工单级互斥：同一张单同时最多一个在途任务。
+    """
+
+    error_code = "TASK_ALREADY_RUNNING"
+    http_status = 409
+
+
+class ReviewOpinionRequiredError(DomainError):
+    """返修前必须先有评审意见（design §3.2.2）。
+
+    意见必须**先**落库，命令只引用已存在的意见 —— 保证「已关联的意见」与
+    闸门校验读的是同一份数据（AC-11①）。
+
+    错误码是 design §3.1.7 之外的补充，需回填该表。
+    """
+
+    error_code = "REVIEW_OPINION_REQUIRED"
+    http_status = 422
+
+
+class MergeGateError(DomainError):
+    """合入闸门拒绝（design §3.2.3 的 5 条拒绝）。
+
+    错误码由调用方给出：``PENDING_REVIEW_OPINIONS`` / ``VERIFICATION_NOT_PASSED`` /
+    ``PR_NOT_MERGEABLE``。
+    """
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        details: dict[str, Any] | None = None,
+        http_status: int = 409,
+    ) -> None:
+        super().__init__(message, details=details)
+        self.error_code = code
+        self.http_status = http_status

@@ -9,6 +9,7 @@ import { ApiError, NetworkError, request } from './http'
 import { mock, type TicketQuery } from './mock'
 import type {
   AgentReply,
+  CommandAccepted,
   Me,
   Opinion,
   Page,
@@ -129,10 +130,10 @@ export const api = {
     ticketId: string,
     command: string,
     params: Record<string, unknown> = {},
-  ): Promise<{ before: string; after: string; version: number }> {
+  ): Promise<CommandAccepted> {
     return withFallback(
       () =>
-        request<{ before: string; after: string; version: number }>(
+        request<CommandAccepted>(
           `/tickets/${ticketId}/commands`,
           {
             method: 'POST',

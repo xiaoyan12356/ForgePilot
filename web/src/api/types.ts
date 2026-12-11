@@ -131,6 +131,16 @@ export interface EvidencePackage {
   provenance: { run_ids: string[]; produced_by: string }
 }
 
+/** 命令受理结果（design §3.2.1） */
+export interface CommandAccepted {
+  command_id: string
+  ticket_id: string
+  command: string
+  accepted: boolean
+  resulting_status: TicketStatus
+  round: number
+}
+
 /** 统一响应封装（design §3.1.6） */
 export interface Envelope<T> {
   data: T

@@ -56,6 +56,8 @@
 | **D-9** | **新增表 `processed_events`**（消费端去重，复合主键 `(consumer, event_id)`）：design §4.2 的 15 张表里没有消费端去重表，但 §1.3.3 要求「消费端按 event_id 去重」。去重键必须**含消费者** —— 单独用 event_id 会让第二个消费者永远收不到事件 | Task 11 | design §4.2 表清单 | 迁移 0003 补一张表 |
 | **D-10** | `GET /tickets` 的 **`owner` 参数取值**在 design §3.3 只写了「默认"我"」，没枚举其它取值。v1 定为三个：`我`（负责人或代理人）/ `模块`（我是该单所属模块的 owner —— 「我能合入的单」）/ `全部`（前两者并集）。三个口径都对应 `can_view` 规则的**同一个判据**，不引入新的可见性 | Task 12 | design §3.3 列表接口一行 | 补三个取值的说明 |
 | **D-11** | **分页体的 `next_cursor` 在没有下一页时返回 `null`** —— 与 design §3.1.1「缺省字段一律省略，不返回 null」有张力。取舍理由：`next_cursor` 是**页结构本身**的字段（不是缺省的实体字段），「没有下一页」必须有明确表示；前端契约（`web/src/api/types.ts`）也把它定义为 `string \| null`。实体字段（`status_reason` / `triage_failure_kind` 等）一律**省略而非返回 null** | Task 12 | design §3.1.1 空值一行 | 补一句「页结构字段除外」 |
+| **D-12** | **新增错误码 `REVIEW_OPINION_REQUIRED`（422）** —— `request_changes` 的前置意见不存在时返回。design §3.1.7 的错误码表里没有这一项（表里有 `PENDING_REVIEW_OPINIONS`，但那是「有暂存意见不许合入」，语义相反） | Task 13 | design §3.1.7 错误码表 | 错误码表补一行 |
+| **D-13** | **错误体统一为 design §3.1.6 的 `{error: {code, message, details, trace_id}}`** —— 此前接入层用 FastAPI 默认的 `{"detail": ...}`，与设计规定的形状并存。前端按 `error.code` 分支处理，两套形状会让错误码丢失（「未知命令」只能显示成「请求失败（HTTP 400）」）。新增 `api/errors.py` 统一收口：领域异常按异常自带的错误码，HTTP 异常按状态码映射，`RequestValidationError` 映射为 `400 INVALID_PARAM`（design §3.1.7 里 INVALID_PARAM 是 400，不是 Pydantic 默认的 422） | Task 13 | design §3.1.6 错误响应一行 | 接入层错误形状统一 |
 
 ## 任务进度表
 
@@ -66,7 +68,7 @@
 > - **更新时机**：每个任务收尾时更新一次；批次收口时更新上方统计行与里程碑表。
 > - **完成日期**填实际完成日（`YYYY-MM-DD`），用于回算批次耗时。
 
-**当前进度：16 / 40 完成 · 1 / 7 里程碑收口**
+**当前进度：17 / 40 完成 · 1 / 7 里程碑收口**
 
 ### 逐任务进度
 
@@ -92,7 +94,7 @@
 | ☐ | 22 | 实现 Harness 的上下文、预算与停止条件 | L5 | 待开始 | | |
 | ☐ | 36 | 实现 TAPD 状态对账作业 | L5 | 待开始 | | |
 | ☐ | 39 | 实现初筛标注集评测流水线 | L5 | 待开始 | | |
-| ☐ | 13 | 实现工单命令集接口 | L6 | 待开始 | | |
+| ☑ | 13 | 实现工单命令集接口 | L6 | 已完成 | 2026-12-11 | 合入闸门一并落地（D-12 / D-13） |
 | ☐ | 23 | 实现任务沙箱与工作区审计 | L6 | 待开始 | | |
 | ☐ | 32 | 实现 RSI 经验沉淀与检索注入 | L6 | 待开始 | | |
 | ☐ | 33 | 实现通知投递与告警分级 | L6 | 待开始 | | |
@@ -587,19 +589,40 @@
 追溯: design §3.2 · proposal INV-1 / INV-2 / D12 / AC-12 / EDGE-08 / EDGE-26
 
 验收标准:
-- [ ] 请求体含 `target_status` 或未知 command 时返回 `400 INVALID_COMMAND`，且**不发生任何状态变更**
-- [ ] 5 个命令各自的前置状态不满足时返回 `409 TICKET_STATE_INVALID`
-- [ ] `start_repair` 在该单已有在途任务时返回 `409 TASK_ALREADY_RUNNING`
-- [ ] `start_repair` 成功时新建 round（`round_no` 从 1 递增）并把工单状态置为 `修复中`
-- [ ] `request_changes` 不新建工单，在同一 `ticket_id` 上 `round_no` 递增
-- [ ] `request_changes` 的前置意见不存在时返回 422，且不创建新 round
-- [ ] `submit_missing_info` 触发重新初筛，工单状态经 `分析中` 回到 `待修复·已就绪` 或 `待修复·待补充`
-- [ ] 写接口 P95 < 1.5s
-- [ ] 命令集接口是**唯一**改变工单状态的对外入口（Task 35 的静态扫描判定）
+- [x] 请求体含 `target_status` 或未知 command 时返回 `400 INVALID_COMMAND`，且**不发生任何状态变更**
+- [x] 5 个命令各自的前置状态不满足时返回 `409 TICKET_STATE_INVALID`
+- [x] `start_repair` 在该单已有在途任务时返回 `409 TASK_ALREADY_RUNNING`
+- [x] `start_repair` 成功时新建 round（`round_no` 从 1 递增）并把工单状态置为 `修复中`
+- [x] `request_changes` 不新建工单，在同一 `ticket_id` 上 `round_no` 递增
+- [x] `request_changes` 的前置意见不存在时返回 422，且不创建新 round
+- [x] `submit_missing_info` 触发重新初筛，工单状态经 `分析中` 回到 `待修复·已就绪` 或 `待修复·待补充`
+- [x] 写接口 P95 < 1.5s
+- [x] 命令集接口是**唯一**改变工单状态的对外入口（Task 35 的静态扫描判定）
 
 验收方式: 自动化（`tests/api/test_commands.py`）
 
 ---
+
+实施记录（2026-12-11）:
+- 文件：`api/routes/commands.py`、`domain/tickets/commands.py`、`domain/delivery/merge_gate.py`、`api/errors.py`
+- **校验顺序固定**：存在性（404）→ 角色（403）→ 前置状态（409）→ 命令特有前置（409/422）→ 执行。状态检查**先于**命令特有前置 —— 在错误的状态下先报「你还没留下评审意见」会让人误以为卡在意见上，而真正的原因是状态不对
+- **角色先于状态**：反过来的话，无权的人能通过错误码探测这张单现在处于什么状态
+- **`target_status` 显式识别**：请求体模型用 `extra="allow"` 而不是 `forbid` —— 若用 `forbid`，Pydantic 会先回 422，错误码就不是设计规定的 `INVALID_COMMAND` 了
+- **顺带落地合入闸门**（`domain/delivery/merge_gate.py`，Task 14 的指定文件）：5 条拒绝的判据都已有表支撑（意见 / 验证结论 / PR），不实现就等于给 `merge` 留了个绕过验证的口子。Task 14 在此基础上补 100% 拒绝率的用例与「无自动合入路径」的静态扫描
+- **错误体统一**（偏差 D-13）：新增 `api/errors.py`，把领域异常、HTTP 异常、请求体校验失败都收口成 design §3.1.6 的形状。此前 FastAPI 默认的 `{"detail": ...}` 会让前端拿不到错误码
+- **前端契约对齐**：命令响应体此前是前端自拟的 `{before, after, version}`，改为 design §3.2.1 的 `{command_id, ticket_id, command, accepted, resulting_status, round}`；前端 mock 与提示文案同步更新
+
+### 测试基础设施的一处修正
+
+API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会话绑在夹具的连接上时，**接口一提交就把外层事务提交了**，用例数据因此泄漏到库里（此前表现为「transaction already deassociated」告警）。改为 `join_transaction_mode="create_savepoint"`：会话的 commit / rollback 只作用在外层事务里的保存点上，外层事务仍由夹具统一回滚。Task 12 的查询用例同样受益。
+
+### 接真后端实测（前端 → 命令 → 状态机）
+
+真后端 + 真前端（Chrome/CDP）实测一遍「开始修复」：
+- 页面显示「待修复·已就绪」→ 点「开始修复」→ 弹出开工确认（含执行环境选择）
+- 确认后发出真的 `POST /tickets/{id}/commands` → 提示「start_repair 已受理，当前状态「修复中」」→ 页面状态变为「修复中」
+- 同一幂等键重复提交 → **逐字节相同**的响应（`command_id` / `trace_id` / `served_at` 全一致），且不产生第二个轮次
+- 请求体带 `target_status` → 400 `INVALID_COMMAND`，工单状态不变
 
 ## Task 14: 实现合入闸门的 5 条拒绝校验
 
@@ -1521,6 +1544,7 @@ L10 验收收口（3）        T37  T38  T40
 | v1.8 | 2026-12-11 | 新增 `web/` 前端（React + TypeScript + Vite）：设计系统移植、API 客户端与假数据回退、登录/Agent/我的 Bug/工单详情五态/设置页、四个弹窗；CI 增前端 job（lint/typecheck/build）；真实 Chrome 冒烟 8/8 通过 | — |
 | v1.7 | 2026-12-10 | **Task 17 已实施并勾验**（初筛服务与就绪判定，8 条验收标准全过） | — |
 | v1.6 | 2026-12-10 | **Task 9/10/16/34 已实施并勾验**（L3 批次收官，M3 里程碑收口，4 个任务共 29 条验收标准全过）；偏差表补 D-6（外部驱动流转通道）、D-7（AC-02 扫描需区分 UPDATE/INSERT） | — |
+| v1.11 | 2026-12-11 | **Task 13 已实施并勾验**（工单命令集接口，9 条验收标准全过）：`POST /tickets/{id}/commands` 实现 5 个封闭命令，含角色判定、前置状态判定与命令特有前置；顺带落地合入闸门（5 条拒绝的判据）；**错误体统一为 design §3.1.6 的形状**（此前是 FastAPI 默认的 `{"detail": ...}`，前端拿不到错误码）；前端命令响应体对齐 design §3.2.1 的契约。实测：真前端点「开始修复」→ 真后端受理 → 状态变「修复中」。偏差表补 D-12（`REVIEW_OPINION_REQUIRED`）、D-13（错误体统一） | — |
 | v1.10 | 2026-12-11 | **Task 12 已实施并勾验**（工单与任务查询接口族，8 条验收标准全过）：列表 / 详情 / 事件流 / 轮次 / 初筛 / 任务六个只读接口，权限过滤写在 SQL 条件里；响应统一为 `{data, meta}` 封装；新增索引 `(aggregate_id, created_at)`（迁移 0004）。**前端已能接真后端** —— 实测「我的 Bug」页渲染的是库里数据而非本地假数据。偏差表补 D-10（`owner` 三个取值）、D-11（`next_cursor` 的 null） | — |
 | v1.9 | 2026-12-11 | **Task 11 已实施并勾验**（outbox 投递 worker 与消费端幂等去重，6 条验收标准全过）；**同步补齐事件驱动流转通道** —— 转换表新增 `STATE_GRAPH`（design §2.3.1 状态图提为唯一事实源）、状态机新增 `apply_event_status()`、两个消费端接线（M3 消费 `ticket.synced` → 初筛，M2 消费 `ticket.triaged` → 状态流转）；「同步 → 初筛 → 状态流转」全链路跑通并有端到端脚本可复现。偏差表补 D-8（事件驱动流转通道）、D-9（新增 `processed_events` 去重表） | — |
 | v2 | — | 待 proposal B3~B6 拍板后回填：① B3 权限组名落到 Task 6 / T15 ② B4 标注集规模落到 Task 39 ③ B5 TAPD 状态枚举落到 Task 9 / T36 ④ B6 排期落到 §3.4 | — |

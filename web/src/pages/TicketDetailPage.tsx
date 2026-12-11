@@ -61,7 +61,7 @@ export function TicketDetailPage() {
       setBusy(true)
       try {
         const result = await api.submitCommand(ticketId, command, params)
-        show(`${command} 已受理：${result.before} → ${result.after}`)
+        show(`${command} 已受理，当前状态「${result.resulting_status}」`)
         setDialog(null)
         setComment('')
         await reload()

@@ -354,7 +354,6 @@ export const mock = {
   async submitCommand(ticketId: string, command: string, params: Record<string, unknown> = {}) {
     const found = find(ticketId)
     if (!found) throw new Error(`工单 ${ticketId} 不存在`)
-    const before = found.status
     switch (command) {
       case 'start_repair':
         found.status = '修复中'
@@ -389,6 +388,13 @@ export const mock = {
     }
     found.version += 1
     found.updated_at = new Date().toISOString()
-    return { before, after: found.status, version: found.version }
+    return {
+      command_id: crypto.randomUUID(),
+      ticket_id: ticketId,
+      command,
+      accepted: true,
+      resulting_status: found.status,
+      round: found.current_round,
+    }
   },
 }
