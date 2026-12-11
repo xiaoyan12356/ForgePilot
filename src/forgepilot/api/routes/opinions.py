@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from forgepilot.adapters.db.session import session_scope
 from forgepilot.api.auth.guards import require_ticket_access
 from forgepilot.api.routes.authz import current_principal
+from forgepilot.api.routes.pagination import envelope
 from forgepilot.domain.authz.capabilities import PrincipalContext
 from forgepilot.domain.review.opinions import (
     ANCHOR_NONE,
@@ -74,7 +75,7 @@ async def create_opinion(
             ) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"data": to_payload(opinion)}
+        return envelope(to_payload(opinion))
 
 
 @router.get("/tickets/{ticket_id}/opinions")
@@ -88,7 +89,7 @@ async def read_opinions(
     async with session_scope(request.app.state.session_factory) as session:
         await require_ticket_access(session, principal, ticket_id)
         opinions = await list_opinions(session, ticket_id=ticket_id, round_no=round_no)
-    return {"data": [to_payload(opinion) for opinion in opinions]}
+    return envelope([to_payload(opinion) for opinion in opinions])
 
 
 __all__ = ["ANCHOR_TYPES", "router"]

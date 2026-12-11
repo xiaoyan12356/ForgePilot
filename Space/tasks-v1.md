@@ -11,7 +11,7 @@
 | 任务总数 | **40 个任务**，切分为 **11 个批次（波次）** |
 | 覆盖范围 | M1~M10 全部模块 · AC-01~AC-17 · PERF-01~PERF-10 · EDGE-01~EDGE-26 · X1~X13 红线巡检 |
 | 产出形态 | Python monorepo（`src/forgepilot/{api,domain,orchestration,host,adapters}`）+ PostgreSQL + 对象存储 + Cordis 插件容器 |
-| 前端 | `web/`（React 19 + TypeScript + Vite）。design D5 原定「本期不交付」，现按要求提前实现；后端查询接口族（Task 12）未落地，前端暂以本地假数据回退 |
+| 前端 | `web/`（React 19 + TypeScript + Vite）。design D5 原定「本期不交付」，现按要求提前实现；后端查询接口族（Task 12）已落地，前端**已能接真后端**（仍保留「后端不可达时回退本地假数据」的兜底） |
 | 上游状态 | proposal §5.2 **B3~B6 尚未拍板**；本文件按 §附「未决决策对任务的影响」中的默认假设推进，假设变更只需改对应任务的「追溯」行 |
 | 下游产出 | 实现完成后逐条勾验本文件的验收标准；全绿才算 Done（sdd-template §9「Done → 回写」） |
 
@@ -54,6 +54,8 @@
 | **D-7** | AC-02 的静态扫描需区分 **UPDATE 与 INSERT**：状态机改状态是 UPDATE，而仓储导入 TAPD 投影时的初始状态是 INSERT（初始值不是流转）。扫描规则已改为只检查 `update(Ticket)` 语句的 `.values()` 里是否含 `status=` | Task 4 / Task 10 | proposal §3.1 的 AC-02 判定规则 | 扫描规则精确化，判定语义不变 |
 | **D-8** | **状态机补「事件驱动流转」通道**（`STATE_GRAPH`）：design §2.3.1 的状态图里「分析中 → 待修复·已就绪 / 待修复·待补充 / 失败」既不是 5 个封闭命令、也不是 TAPD 状态映射 —— 原两张转换表都查不到，初筛结论无处落地。已把 §2.3.1 的状态图提为**合法流转的唯一事实源**，命令通道的每条边必须是它的子集；状态机新增 `apply_event_status()` 入口 | Task 11 | design §4.6 转换表（补状态图） | 转换表从两张变三张，执行器多一个入口 |
 | **D-9** | **新增表 `processed_events`**（消费端去重，复合主键 `(consumer, event_id)`）：design §4.2 的 15 张表里没有消费端去重表，但 §1.3.3 要求「消费端按 event_id 去重」。去重键必须**含消费者** —— 单独用 event_id 会让第二个消费者永远收不到事件 | Task 11 | design §4.2 表清单 | 迁移 0003 补一张表 |
+| **D-10** | `GET /tickets` 的 **`owner` 参数取值**在 design §3.3 只写了「默认"我"」，没枚举其它取值。v1 定为三个：`我`（负责人或代理人）/ `模块`（我是该单所属模块的 owner —— 「我能合入的单」）/ `全部`（前两者并集）。三个口径都对应 `can_view` 规则的**同一个判据**，不引入新的可见性 | Task 12 | design §3.3 列表接口一行 | 补三个取值的说明 |
+| **D-11** | **分页体的 `next_cursor` 在没有下一页时返回 `null`** —— 与 design §3.1.1「缺省字段一律省略，不返回 null」有张力。取舍理由：`next_cursor` 是**页结构本身**的字段（不是缺省的实体字段），「没有下一页」必须有明确表示；前端契约（`web/src/api/types.ts`）也把它定义为 `string \| null`。实体字段（`status_reason` / `triage_failure_kind` 等）一律**省略而非返回 null** | Task 12 | design §3.1.1 空值一行 | 补一句「页结构字段除外」 |
 
 ## 任务进度表
 
@@ -64,7 +66,7 @@
 > - **更新时机**：每个任务收尾时更新一次；批次收口时更新上方统计行与里程碑表。
 > - **完成日期**填实际完成日（`YYYY-MM-DD`），用于回算批次耗时。
 
-**当前进度：15 / 40 完成 · 1 / 7 里程碑收口**
+**当前进度：16 / 40 完成 · 1 / 7 里程碑收口**
 
 ### 逐任务进度
 
@@ -86,7 +88,7 @@
 | ☑ | 17 | 实现初筛服务与就绪判定 | L4 | 已完成 | 2026-12-10 | 系统原因与信息不足严格区分 |
 | ☐ | 21 | 实现 Cordis 插件容器与工具插件装配 | L4 | 阻塞 | | 无公开源码，待定内网源或替代方案 |
 | ☑ | 11 | 实现 outbox 投递 worker 与消费端幂等去重 | L5 | 已完成 | 2026-12-11 | 顺带补齐事件驱动流转通道（D-8） |
-| ☐ | 12 | 实现工单与任务查询接口族 | L5 | 待开始 | | |
+| ☑ | 12 | 实现工单与任务查询接口族 | L5 | 已完成 | 2026-12-11 | 权限过滤写在 SQL 里（D-10 / D-11） |
 | ☐ | 22 | 实现 Harness 的上下文、预算与停止条件 | L5 | 待开始 | | |
 | ☐ | 36 | 实现 TAPD 状态对账作业 | L5 | 待开始 | | |
 | ☐ | 39 | 实现初筛标注集评测流水线 | L5 | 待开始 | | |
@@ -541,18 +543,36 @@
 追溯: design §3.3 · proposal AC-01 / PERF-04 / PERF-07 / EDGE-19 / EDGE-21
 
 验收标准:
-- [ ] `GET /tickets` 支持 `tab` / `module` / `q` / `owner` / `cursor` / `limit` 参数；`limit` 默认 20、上限 50，超限返回 400
-- [ ] 越权工单不出现在分页结果中，且 `items` 长度与 `has_more` 均不泄露越权单据数量
-- [ ] 权限过滤写在 SQL 条件中，不在应用层后置过滤
-- [ ] 同一工单在列表页与详情页返回的 `status` 逐字段相等
-- [ ] `GET /tickets/{id}/events` 按 `occurred_at` 正序返回
-- [ ] 只读接口 P95 < 800ms（1000 张工单数据量）
-- [ ] 空结果返回 `items: []` 与 `has_more: false`，不返回错误
-- [ ] 所有响应符合 design §3.1.6 的 `{data, meta}` 封装，且不返回 `null` 字段
+- [x] `GET /tickets` 支持 `tab` / `module` / `q` / `owner` / `cursor` / `limit` 参数；`limit` 默认 20、上限 50，超限返回 400
+- [x] 越权工单不出现在分页结果中，且 `items` 长度与 `has_more` 均不泄露越权单据数量
+- [x] 权限过滤写在 SQL 条件中，不在应用层后置过滤
+- [x] 同一工单在列表页与详情页返回的 `status` 逐字段相等
+- [x] `GET /tickets/{id}/events` 按 `occurred_at` 正序返回
+- [x] 只读接口 P95 < 800ms（1000 张工单数据量）
+- [x] 空结果返回 `items: []` 与 `has_more: false`，不返回错误
+- [x] 所有响应符合 design §3.1.6 的 `{data, meta}` 封装，且不返回 `null` 字段
 
 验收方式: 自动化（`tests/api/test_tickets_query.py` + 性能用例）
 
 ---
+
+实施记录（2026-12-11）:
+- 文件：`api/routes/tickets.py`、`api/routes/tasks.py`、`api/routes/pagination.py`、`domain/tickets/queries.py`、`domain/tasks/queries.py`、`domain/common/pagination.py`、迁移 `0004_add_outbox_aggregate_index.py`
+- **权限过滤写在 SQL 条件里**（`domain/tickets/queries.py` 的 `_visible_tickets`）：`owner_principal_id = 我 OR deputy_principal_id = 我`（外加 `owner=模块` 走 `module_owner_principal_id`）。应用层**不做**后置过滤 —— 后置过滤会让「一页 20 条里其实只有 3 条是我的」从 `items` 长度里读出来
+- **判据落在 `has_more` 上**：3 张可见 + 2 张越权、limit=3 时，SQL 层过滤给 `has_more=false`，应用层后置过滤会给 `has_more=true`（下一页却是空的）。两条路径的 `items` 长度一样，只有 `has_more` 能分辨
+- **游标是排序键不是偏移量**：编码 `(updated_at, id)` 后 base64url。偏移量分页在有写操作时会漏行或重行，keyset 不会。游标不含任何计数，因此不泄露越权单据数量
+- **实体查询改成显式列投影**：会话绑定在连接上时 `select(Ticket)` 返回的行按属性名取列会抛 `AttributeError`（此前领域层已踩过一次）
+- **补齐 `{data, meta}` 封装**：既有路由（`/me`、`/authz/check`、`/tickets/{id}/opinions`）此前只返回 `data`，本次统一为 design §3.1.6 的双字段封装
+- **新增索引** `(aggregate_id, created_at)`（迁移 0004）：工单事件流要按工单取并按时间排序，outbox 是分区表 —— 没有索引只能逐分区扫
+- 实测（1000 张工单）：列表接口 P95 < 800ms 预算内，详情接口同样在预算内
+
+### 接真后端实测（前端 ↔ 后端）
+
+`web/` 此前靠「响应不是结构化 JSON → 回退本地假数据」运行。Task 12 落地后实测：
+- 真后端 `/api/v1/tickets` 返回库里那 3 张单（FP-9001/9002/9003，真实状态）
+- 前端「我的 Bug」页渲染的是**真后端数据**，假数据工单号 FP-1046 **不出现**
+- 工单详情页同样渲染真数据
+- 冒烟脚本新增 `FORGEPILOT_SMOKE_TOKEN` 环境变量：默认注入假令牌（配合假数据），接真后端时传入真实 access token
 
 ## Task 13: 实现工单命令集接口
 
@@ -1501,5 +1521,6 @@ L10 验收收口（3）        T37  T38  T40
 | v1.8 | 2026-12-11 | 新增 `web/` 前端（React + TypeScript + Vite）：设计系统移植、API 客户端与假数据回退、登录/Agent/我的 Bug/工单详情五态/设置页、四个弹窗；CI 增前端 job（lint/typecheck/build）；真实 Chrome 冒烟 8/8 通过 | — |
 | v1.7 | 2026-12-10 | **Task 17 已实施并勾验**（初筛服务与就绪判定，8 条验收标准全过） | — |
 | v1.6 | 2026-12-10 | **Task 9/10/16/34 已实施并勾验**（L3 批次收官，M3 里程碑收口，4 个任务共 29 条验收标准全过）；偏差表补 D-6（外部驱动流转通道）、D-7（AC-02 扫描需区分 UPDATE/INSERT） | — |
+| v1.10 | 2026-12-11 | **Task 12 已实施并勾验**（工单与任务查询接口族，8 条验收标准全过）：列表 / 详情 / 事件流 / 轮次 / 初筛 / 任务六个只读接口，权限过滤写在 SQL 条件里；响应统一为 `{data, meta}` 封装；新增索引 `(aggregate_id, created_at)`（迁移 0004）。**前端已能接真后端** —— 实测「我的 Bug」页渲染的是库里数据而非本地假数据。偏差表补 D-10（`owner` 三个取值）、D-11（`next_cursor` 的 null） | — |
 | v1.9 | 2026-12-11 | **Task 11 已实施并勾验**（outbox 投递 worker 与消费端幂等去重，6 条验收标准全过）；**同步补齐事件驱动流转通道** —— 转换表新增 `STATE_GRAPH`（design §2.3.1 状态图提为唯一事实源）、状态机新增 `apply_event_status()`、两个消费端接线（M3 消费 `ticket.synced` → 初筛，M2 消费 `ticket.triaged` → 状态流转）；「同步 → 初筛 → 状态流转」全链路跑通并有端到端脚本可复现。偏差表补 D-8（事件驱动流转通道）、D-9（新增 `processed_events` 去重表） | — |
 | v2 | — | 待 proposal B3~B6 拍板后回填：① B3 权限组名落到 Task 6 / T15 ② B4 标注集规模落到 Task 39 ③ B5 TAPD 状态枚举落到 Task 9 / T36 ④ B6 排期落到 §3.4 | — |

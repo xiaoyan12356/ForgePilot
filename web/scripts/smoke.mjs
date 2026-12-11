@@ -2,10 +2,14 @@
  * 前端冒烟检查：用真实 Chrome 打开构建产物，注入登录态，逐页取渲染文本。
  *
  * 用法：node scripts/smoke.mjs [baseUrl]
+ *
+ * 登录态默认是假令牌（配合本地假数据）；接真后端时用
+ * ``FORGEPILOT_SMOKE_TOKEN=<access_token>`` 传入真实令牌。
  */
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:4173'
 const DEBUG_PORT = 9222
+const TOKEN = process.env.FORGEPILOT_SMOKE_TOKEN ?? 'mock-engineer'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -74,7 +78,7 @@ async function main() {
   // 登录态在页面脚本执行前注入（about:blank 是 opaque origin，写不了 localStorage）
   await cdp.send('Page.enable')
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-    source: `try { localStorage.setItem('forgepilot.token','mock-engineer') } catch (e) {}`,
+    source: `try { localStorage.setItem('forgepilot.token', ${JSON.stringify(TOKEN)}) } catch (e) {}`,
   })
 
   const check = async (path, expectations) => {

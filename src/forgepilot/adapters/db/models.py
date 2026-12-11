@@ -379,6 +379,8 @@ class OutboxEvent(Base):
             postgresql_where="published_at IS NULL",
         ),
         Index("ix_outbox_events_trace_id", "trace_id"),
+        # 工单事件流（GET /tickets/{id}/events）按 aggregate_id 取并按时间排序
+        Index("ix_outbox_events_aggregate", "aggregate_id", "created_at"),
     )
 
 

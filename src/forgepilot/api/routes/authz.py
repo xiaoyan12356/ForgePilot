@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from forgepilot.adapters.db.session import session_scope
 from forgepilot.api.auth.sso import load_principal_context
 from forgepilot.api.auth.tokens import TokenError, extract_bearer, verify_token
+from forgepilot.api.routes.pagination import envelope
 from forgepilot.domain.authz.capabilities import (
     ACTIONS,
     CapabilityEvaluator,
@@ -80,7 +81,7 @@ async def check_capability(
             resource_id=resource_id,
             action=payload.action,
         )
-    return {"data": decision.to_payload()}
+    return envelope(decision.to_payload())
 
 
 @router.post("/authz/check/batch")
@@ -105,7 +106,7 @@ async def check_capabilities_batch(
             resource_ids=resource_ids,
             action=payload.action,
         )
-    return {"data": [decision.to_payload() for decision in decisions]}
+    return envelope([decision.to_payload() for decision in decisions])
 
 
 @router.get("/me")
@@ -117,12 +118,12 @@ async def read_me(
     async with session_scope(request.app.state.session_factory) as session:
         evaluator = CapabilityEvaluator(session)
         summary = await evaluator.summary(principal)
-    return {
-        "data": {
+    return envelope(
+        {
             "principal_id": str(principal.id),
             "groups": list(principal.groups),
             "active": principal.active,
             "capabilities": summary,
             "available_actions": list(ACTIONS),
         }
-    }
+    )

@@ -19,6 +19,8 @@ from forgepilot.api.middleware.trace import RequestIdMiddleware
 from forgepilot.api.routes import authz as authz_routes
 from forgepilot.api.routes import health as health_routes
 from forgepilot.api.routes import opinions as opinions_routes
+from forgepilot.api.routes import tasks as tasks_routes
+from forgepilot.api.routes import tickets as tickets_routes
 
 #: 基础路径（design §3.1.1）
 API_PREFIX = "/api/v1"
@@ -70,6 +72,8 @@ def create_app(
     # 基础路径 /api/v1（design §3.1.1）
     app.include_router(authz_routes.router, prefix=API_PREFIX)
     app.include_router(opinions_routes.router, prefix=API_PREFIX)
+    app.include_router(tickets_routes.router, prefix=API_PREFIX)
+    app.include_router(tasks_routes.router, prefix=API_PREFIX)
     # 健康与指标探针（design §7.2）：/healthz / /readyz / /healthz/deep / /metrics
     # 健康探针不带前缀 —— 探针地址由编排系统直接访问，不经网关
     app.include_router(health_routes.router)
