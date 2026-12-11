@@ -20,6 +20,16 @@ from forgepilot.api.routes import authz as authz_routes
 from forgepilot.api.routes import health as health_routes
 from forgepilot.api.routes import opinions as opinions_routes
 
+#: 基础路径（design §3.1.1）
+API_PREFIX = "/api/v1"
+
+#: 只读但用 POST 的接口 —— design §3.1.4 只要求「写接口」带幂等键，
+#: 查询接口带幂等键反而会把读操作记进幂等表。
+IDEMPOTENCY_EXEMPT_PATHS = (
+    f"{API_PREFIX}/authz/check",
+    f"{API_PREFIX}/authz/check/batch",
+)
+
 
 def create_app(
     *,
@@ -54,11 +64,14 @@ def create_app(
         IdempotencyMiddleware,
         session_factory=session_factory,
         wait_seconds=idempotency_wait_seconds,
+        excluded_paths=IDEMPOTENCY_EXEMPT_PATHS,
     )
 
-    app.include_router(authz_routes.router)
-    app.include_router(opinions_routes.router)
+    # 基础路径 /api/v1（design §3.1.1）
+    app.include_router(authz_routes.router, prefix=API_PREFIX)
+    app.include_router(opinions_routes.router, prefix=API_PREFIX)
     # 健康与指标探针（design §7.2）：/healthz / /readyz / /healthz/deep / /metrics
+    # 健康探针不带前缀 —— 探针地址由编排系统直接访问，不经网关
     app.include_router(health_routes.router)
 
     return app
