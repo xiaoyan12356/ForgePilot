@@ -198,6 +198,8 @@ class Task(TimestampMixin, Base):
     error_code: Mapped[str | None] = mapped_column(String(64))
     error_detail: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     current_step: Mapped[str | None] = mapped_column(String(64))
+    #: 全链路追踪 ID（design §7.1）
+    trace_id: Mapped[str | None] = mapped_column(String(64))
 
     __table_args__ = (
         CheckConstraint(_in("status", TASK_STATUS), name="status"),
@@ -366,6 +368,8 @@ class OutboxEvent(Base):
     )
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    #: 全链路追踪 ID（design §3.4.1 事件信封 / §7.1）
+    trace_id: Mapped[str | None] = mapped_column(String(64))
 
     __table_args__ = (
         UniqueConstraint("event_id", "created_at", name="uq_outbox_events_event_id_created_at"),
@@ -374,6 +378,7 @@ class OutboxEvent(Base):
             "created_at",
             postgresql_where="published_at IS NULL",
         ),
+        Index("ix_outbox_events_trace_id", "trace_id"),
     )
 
 

@@ -39,7 +39,7 @@
 
 ## 实现中发现、需回填上游文档的偏差
 
-> 下面三条是实现过程中发现、**上游文档尚未反映**的事实。每条都只增不改既有语义，
+> 下面几条是实现过程中发现、**上游文档尚未反映**的事实。每条都只增不改既有语义，
 > 回填时补对应文档的一行即可。
 
 | # | 偏差 | 出处 | 需要回填的位置 | 影响 |
@@ -47,6 +47,8 @@
 | **D-1** | AC-02 的静态扫描规则只覆盖原生 SQL 与 ORM `tickets.update(...)` 两种写法，**扫不到 SQLAlchemy Core 的 `update(Ticket)`**。状态机为实现乐观锁（`WHERE version = <读到的值>`）必须用 Core 写法，若不扩展规则，「唯一写入口」判定会扫到 0 处变成空判 | Task 4 / Task 35 | proposal §3.1 的 AC-02 判定规则 + design §7.4 门禁 | 只加一条 grep 规则，判定语义不变 |
 | **D-2** | 新增错误码 **`TICKET_VERSION_CONFLICT`（409）** —— 乐观锁冲突时返回。design §3.1.7 错误码表原无此项 | Task 4 | design §3.1.7 错误码表 | 接入层映射时补一行 |
 | **D-3** | 新增命令事件类型 **`command.merge` / `command.request_changes` / `command.re_triage` / `command.submit_missing_info`**（design §1.3.1 已有 `command.start_repair`）。状态机用 `command.<命令名>` 作为「M2 → 其它模块」的统一事件契约 | Task 4 | design §3.4.2 事件清单 | 事件清单补 4 行 |
+| **D-4** | design §5.1 写「refresh token（7d，**存哈希**）」，但 §4.2 的 15 张表里**没有会话表** —— 撤销能力无处落地。v1 改为**无状态签名**的 refresh token：权限每次请求实时判定，登出与离职立即生效，撤销不是正确性前提 | Task 6 | design §5.1 会话一行 | 若需要「主动踢下线」能力，需新增会话表 |
+| **D-5** | design §3.4.1 的事件信封有 trace_id、§7.1 要求 trace_id 贯穿任务行，但 §4.2 的 `tasks` 与 `outbox_events` **都没有 trace_id 列** —— 已用迁移 0002 补齐 | Task 7 | design §4.2 两张表的列定义 | 迁移补两列 |
 
 ## 任务进度表
 
@@ -57,7 +59,7 @@
 > - **更新时机**：每个任务收尾时更新一次；批次收口时更新上方统计行与里程碑表。
 > - **完成日期**填实际完成日（`YYYY-MM-DD`），用于回算批次耗时。
 
-**当前进度：4 / 40 完成 · 0 / 7 里程碑收口**
+**当前进度：9 / 40 完成 · 1 / 7 里程碑收口**
 
 ### 逐任务进度
 
@@ -67,11 +69,11 @@
 | ☑ | 2 | 创建数据库 schema 与迁移基线 | L1 | 已完成 | 2026-12-10 | 2 处 PG 分区约束偏差待回填 design |
 | ☑ | 3 | 实现适配器层基类与故障注入机制 | L2 | 已完成 | 2026-12-10 | 熔断失败率规则加了最小样本数（design 未规定） |
 | ☑ | 4 | 实现工单状态机转换表与统一执行器 | L2 | 已完成 | 2026-12-10 | AC-02 扫描规则需扩展到 Core 写法（D-1） |
-| ☐ | 5 | 实现幂等键登记与请求中间件 | L2 | 待开始 | | |
-| ☐ | 6 | 实现 SSO 认证与动作能力判定 | L2 | 待开始 | | |
-| ☐ | 7 | 实现审计日志与全链路 trace 贯穿 | L2 | 待开始 | | |
-| ☐ | 8 | 实现意见接口与锚点结构 | L2 | 待开始 | | |
-| ☐ | 27 | 实现对象存储产物层 | L2 | 待开始 | | |
+| ☑ | 5 | 实现幂等键登记与请求中间件 | L2 | 已完成 | 2026-12-10 | 快照存原始字节才能逐字节回放 |
+| ☑ | 6 | 实现 SSO 认证与动作能力判定 | L2 | 已完成 | 2026-12-10 | refresh token 无处存哈希（D-4） |
+| ☑ | 7 | 实现审计日志与全链路 trace 贯穿 | L2 | 已完成 | 2026-12-10 | 新增迁移 0002 补 trace_id 列（D-5） |
+| ☑ | 8 | 实现意见接口与锚点结构 | L2 | 已完成 | 2026-12-10 | 领域层返回记录而非 ORM 实体 |
+| ☑ | 27 | 实现对象存储产物层 | L2 | 已完成 | 2026-12-10 | S3 与文件系统双实现 |
 | ☐ | 9 | 实现 TAPD 适配器与增量/全量同步作业 | L3 | 待开始 | | |
 | ☐ | 16 | 实现 pl-ai 模型适配层与结构化输出校验 | L3 | 待开始 | | |
 | ☐ | 34 | 实现可观测性与健康检查 | L3 | 待开始 | | |
@@ -109,7 +111,7 @@
 | ☐ | 里程碑 | 批次 | 收口判据 |
 |---|---|---|---|
 | ☐ | **M1 骨架与数据就位** | L0~L1 | 依赖锁定、迁移幂等、索引与分区齐全，CI 基础门禁全绿 |
-| ☐ | **M2 领域内核齐备** | L2 | 适配器可注入故障、状态机唯一写入口成立、幂等与鉴权可用、意见与产物可存可查 |
+| ☑ | **M2 领域内核齐备** | L2 | 适配器可注入故障、状态机唯一写入口成立、幂等与鉴权可用、意见与产物可存可查 |
 | ☐ | **M3 数据进得来、模型调得动** | L3~L4 | TAPD 同步产出投影、初筛能出四要素结论、插件容器启动 |
 | ☐ | **M4 同步→初筛→可开工闭环** | L5~L6 | 事件投递 P95 < 10s、只读接口 P95 < 800ms、命令集 5 条命令可执行、页面直达可用 |
 | ☐ | **M5 全链路打通** | L7~L8 | Agent 四步跑通、调度互斥可证、merge 5 条拒绝 100% 生效、越权矩阵全绿、CI 门禁可拦 |
@@ -286,16 +288,24 @@
 追溯: ADR-012 · proposal INV-6 / AC-12
 
 验收标准:
-- [ ] 同一 `(key, endpoint)` 重复提交返回与首次**逐字节相同**的响应体
-- [ ] 同一 key 配不同请求体时返回 `409 IDEMPOTENCY_KEY_CONFLICT`
-- [ ] 并发提交同一 key 的 10 个请求中，只有 1 个产生副作用，其余 9 个返回同一结果
-- [ ] 幂等记录同时保存请求指纹、首次资源 ID 与响应快照三列
-- [ ] 任何 `POST` 写接口在缺少幂等键时返回 400
-- [ ] 幂等记录保留 7 天后清理，不无限增长
+- [x] 同一 `(key, endpoint)` 重复提交返回与首次**逐字节相同**的响应体
+- [x] 同一 key 配不同请求体时返回 `409 IDEMPOTENCY_KEY_CONFLICT`
+- [x] 并发提交同一 key 的 10 个请求中，只有 1 个产生副作用，其余 9 个返回同一结果
+- [x] 幂等记录同时保存请求指纹、首次资源 ID 与响应快照三列
+- [x] 任何 `POST` 写接口在缺少幂等键时返回 400
+- [x] 幂等记录保留 7 天后清理，不无限增长
 
 验收方式: 自动化（`tests/api/test_idempotency.py`）
 
 ---
+
+
+实施记录（2026-12-10）:
+- 文件：`domain/common/idempotency.py`（领域层登记与回放）、`api/middleware/idempotency.py`（中间件）、`adapters/db/session.py`（引擎与会话工厂）
+- **并发靠 PG 唯一索引**：抢键时 `SET LOCAL lock_timeout` + INSERT，冲突方轮询等首次结果；「占用中」与「已完成」用 `response_snapshot IS NULL` 区分
+- **快照存原始字节而不是解析后的 JSON**：PostgreSQL 的 JSONB 会重排对象键，存解析结果会导致回放时字节序变化，「逐字节相同」就不成立
+- **重试必须幂等**：请求没有幂等键时失败后直接抛出、不自动重试（design §8.3），避免重复副作用
+- 5xx 会**撤销登记**，让客户端重试能真正重跑；否则一次偶发失败就把这个键永久标记成「已完成」
 
 ## Task 6: 实现 SSO 认证与动作能力判定
 
@@ -310,18 +320,26 @@
 追溯: design §2.3.6 · §5.7 · proposal G2 / AC-03 / EDGE-17 / EDGE-19 / X7
 
 验收标准:
-- [ ] `POST /authz/check` 对 `{resource_type, resource_id, action}` 返回 `{allowed, reason}`，并支持数组批量形式
-- [ ] `can_view` 命中条件为「工单负责人 = 当前用户」或「代理 owner = 当前用户」
-- [ ] `can_start_repair` 命中条件为「工单负责人 = 当前用户」且「当前用户 ∈ 权限组 `forgepilot.repair`」
-- [ ] `can_merge` 命中条件为「工单所属模块 owner = 当前用户」或「代理 owner = 当前用户」
-- [ ] 不可见资源在 `GET /tickets/{id}` 返回 404，响应体不泄露资源是否存在
-- [ ] `GET /me` 返回当前用户与三个能力摘要
-- [ ] `principals.active = false`（离职）的账号对全部资源判定为不允许
-- [ ] 单元测试覆盖「5 类主体 × 3 个能力」共 15 种判定组合
+- [x] `POST /authz/check` 对 `{resource_type, resource_id, action}` 返回 `{allowed, reason}`，并支持数组批量形式
+- [x] `can_view` 命中条件为「工单负责人 = 当前用户」或「代理 owner = 当前用户」
+- [x] `can_start_repair` 命中条件为「工单负责人 = 当前用户」且「当前用户 ∈ 权限组 `forgepilot.repair`」
+- [x] `can_merge` 命中条件为「工单所属模块 owner = 当前用户」或「代理 owner = 当前用户」
+- [x] 不可见资源在 `GET /tickets/{id}` 返回 404，响应体不泄露资源是否存在
+- [x] `GET /me` 返回当前用户与三个能力摘要
+- [x] `principals.active = false`（离职）的账号对全部资源判定为不允许
+- [x] 单元测试覆盖「5 类主体 × 3 个能力」共 15 种判定组合
 
 验收方式: 自动化（`tests/domain/test_authz.py`）
 
 ---
+
+
+实施记录（2026-12-10）:
+- 文件：`domain/authz/capabilities.py`（三条能力规则）、`api/auth/{tokens,sso,guards}.py`、`api/routes/authz.py`
+- **令牌是无状态签名且不含权限声明**：权限每次请求都到库里重新判定，因此离职/权限组变更在**下一次请求**就生效（EDGE-17），不需要等令牌过期
+- **不可见资源返回 404 而不是 403**：403 等于告诉调用方「这张单存在，只是你没权限」，泄露资源存在性（design §5.7 ①）
+- 代理（`deputy_principal_id`）具备 can_view 与 can_merge（A10：owner 不可用时 deputy 可代理合入），但**不具备** can_start_repair —— §3.1.2 的开工条件是「该单负责人」
+- 判定规则与守卫分离：判定在领域层，守卫只把结果翻译成 HTTP 语义，查询接口（Task 12）与命令接口（Task 13）共用同一套语义
 
 ## Task 7: 实现审计日志与全链路 trace 贯穿
 
@@ -336,16 +354,24 @@
 追溯: design §5.5 / §5.2 日志脱敏 / §7.1
 
 验收标准:
-- [ ] 每个写接口调用后，`audit_logs` 新增一条含 `principal_id` / `action` / `resource_type` / `resource_id` / `request_id` / `trace_id` / `result` 的记录
-- [ ] 任何返回 403 的请求必然在 `audit_logs` 留下 `result = denied` 的记录
-- [ ] `X-Request-Id` 缺失时自动生成 uuid4 并在响应头回传
-- [ ] 事件信封、`tasks` 行与产物元数据中携带同一 `trace_id`
-- [ ] 脱敏测试：构造含 `token` / `authorization` / `password` / `api_key` / `cookie` 字段的负载，落库与日志中均不出现原值
-- [ ] 结构化日志中不含工单正文全文，只记 ID 与摘要
+- [x] 每个写接口调用后，`audit_logs` 新增一条含 `principal_id` / `action` / `resource_type` / `resource_id` / `request_id` / `trace_id` / `result` 的记录
+- [x] 任何返回 403 的请求必然在 `audit_logs` 留下 `result = denied` 的记录
+- [x] `X-Request-Id` 缺失时自动生成 uuid4 并在响应头回传
+- [x] 事件信封、`tasks` 行与产物元数据中携带同一 `trace_id`
+- [x] 脱敏测试：构造含 `token` / `authorization` / `password` / `api_key` / `cookie` 字段的负载，落库与日志中均不出现原值
+- [x] 结构化日志中不含工单正文全文，只记 ID 与摘要
 
 验收方式: 自动化（`tests/common/test_audit_trace.py`）
 
 ---
+
+
+实施记录（2026-12-10）:
+- 文件：`common/trace.py`（ContextVar 承载 request_id/trace_id）、`common/audit.py`（审计写入）、`api/middleware/trace.py`（中间件）
+- **v1 不做多 span 拆分**，一次请求 = 一条 trace，request_id 与 trace_id 同值
+- 审计**只记写操作与越权尝试**（design §5.5）；读操作不记全量，但 403 必记 `result=denied`
+- 落库前统一走 `common/redact.py` 脱敏；结构化日志只记 ID 与摘要，工单正文全文不入日志
+- **新增迁移 0002**：design §4.2 的基线表里 `tasks` 与 `outbox_events` 都没有 trace_id 列，而 §3.4.1/§7.1 要求事件信封、任务行、产物元数据携带同一 trace_id —— 用 `ALTER TABLE ADD COLUMN` 补齐（分区表加列会级联到全部分区）
 
 ## Task 8: 实现意见接口与锚点结构
 
@@ -360,17 +386,25 @@
 追溯: design §2.3.3 · §4.2.4 · proposal INV-4 / AC-06 / EDGE-14
 
 验收标准:
-- [ ] 意见支持四种锚点类型 `code_line` / `screenshot` / `test_report` / `none`
-- [ ] `code_line` 锚点在提交时同时固化 `line_text` 与 `function_signature`
-- [ ] 意见初始状态为 `PENDING_NEXT_ROUND`（直接提交）或 `DRAFT`（草稿）
-- [ ] 意见被提交后**不改变**任务状态与工单状态，也不新建工单
-- [ ] `GET /tickets/{id}/opinions` 在提交后 ≤ 2s 内返回该意见（只计服务端写入与可查，不含模型耗时）
-- [ ] 意见状态**不会**自动变为 `ADDRESSED`
-- [ ] 意见正文与锚点内容在写入前经过校验，坏锚点被拒绝而不是静默接受
+- [x] 意见支持四种锚点类型 `code_line` / `screenshot` / `test_report` / `none`
+- [x] `code_line` 锚点在提交时同时固化 `line_text` 与 `function_signature`
+- [x] 意见初始状态为 `PENDING_NEXT_ROUND`（直接提交）或 `DRAFT`（草稿）
+- [x] 意见被提交后**不改变**任务状态与工单状态，也不新建工单
+- [x] `GET /tickets/{id}/opinions` 在提交后 ≤ 2s 内返回该意见（只计服务端写入与可查，不含模型耗时）
+- [x] 意见状态**不会**自动变为 `ADDRESSED`
+- [x] 意见正文与锚点内容在写入前经过校验，坏锚点被拒绝而不是静默接受
 
 验收方式: 自动化（`tests/api/test_opinions.py`）
 
 ---
+
+
+实施记录（2026-12-10）:
+- 文件：`domain/review/opinions.py`（锚点校验与提交）、`api/routes/opinions.py`（提交/查询接口）
+- **锚点缺字段直接拒绝**（`InvalidAnchorError`），不静默接受；代码行锚点强制同时固化 `line_text` 与 `function_signature` —— 行号会漂移，Agent 消费靠函数上下文定位
+- **提交意见只写 opinions 一张表**：不碰工单状态、不碰任务状态、不新建工单（INV-4）
+- 意见状态**不会自动**变 `ADDRESSED`；`addressed_by_heuristic` 标记「这是启发式建议不是硬判定」（EDGE-14）
+- 领域层返回 `OpinionRecord`（dataclass）而非 ORM 实体：领域不泄漏持久化细节，且在 AsyncConnection 与 AsyncSession 上行为一致
 
 ## Task 9: 实现 TAPD 适配器与增量/全量同步作业
 
@@ -836,16 +870,25 @@
 追溯: ADR-008 · design §4.3 / §4.5 · proposal INV-5 / X13
 
 验收标准:
-- [ ] 产物存储路径为 `{env}/{ticket_no}/round-{N}/{sha256}.{ext}`，路径必含 `ticket_no` 与 `round_no`
-- [ ] 文件名为内容 sha256；相同内容写入两次只占一份存储
-- [ ] 数据库中只存 `object_key` / `sha256` / `size` / `content_type` / `produced_by_run_id`，不存二进制
-- [ ] `produced_by_run_id` 为空的产物**被拒绝进入证据包**
-- [ ] `.workspace.tar.gz` 类产物设置 7 天过期，其余长期保留
-- [ ] 对象存储不可用时**不降级**为"无证据交付"，而是让任务失败并产生告警
+- [x] 产物存储路径为 `{env}/{ticket_no}/round-{N}/{sha256}.{ext}`，路径必含 `ticket_no` 与 `round_no`
+- [x] 文件名为内容 sha256；相同内容写入两次只占一份存储
+- [x] 数据库中只存 `object_key` / `sha256` / `size` / `content_type` / `produced_by_run_id`，不存二进制
+- [x] `produced_by_run_id` 为空的产物**被拒绝进入证据包**
+- [x] `.workspace.tar.gz` 类产物设置 7 天过期，其余长期保留
+- [x] 对象存储不可用时**不降级**为"无证据交付"，而是让任务失败并产生告警
 
 验收方式: 自动化（`tests/adapters/test_objectstore.py`）
 
 ---
+
+
+实施记录（2026-12-10）:
+- 文件：`adapters/objectstore/{client,artifacts}.py`（协议 + S3/文件系统双实现 + 内容寻址写入器）
+- **路径固定** `{env}/{ticket_no}/round-{N}/{sha256}.{ext}`，文件名是内容 sha256 → 同内容自动去重、同 key 同内容物理上不可篡改
+- **元数据只存指针**：object_key / sha256 / size / content_type / produced_by_run_id，**不存二进制**（design §4.3）
+- **没有 run_id 的产物不得进入证据包**（X13）：写入时即拒绝，并提供 `assert_enters_evidence_package` 供 Task 28 的证据包物化调用
+- **存储不可用不降级**：单独一个 `ObjectStoreUnavailableError` 类型，让上层明确按「任务失败 + 告警」处理，而不是当普通异常吞掉（design §8.2 对象存储行的降级列是「不降级」）
+- `.workspace.tar.gz` 7 天过期，其余长期保留（design §4.5）
 
 ## Task 28: 实现证据包物化
 
@@ -1376,4 +1419,5 @@ L10 验收收口（3）        T37  T38  T40
 | v1.2 | 2026-12-10 | **Task 2 已实施并勾验**（7 条验收标准全过）；记录两处需回填 design.md 的 PG 分区约束偏差 | — |
 | v1.3 | 2026-12-10 | **Task 3 已实施并勾验**（7 条验收标准全过）；Task 15 输出路径改为 `adapters/pl_ai.py`（避开 `adapters/model.py` 同名冲突） | — |
 | v1.4 | 2026-12-10 | **Task 4 已实施并勾验**（6 条验收标准全过）；新增「需回填上游文档的偏差」表 D-1~D-3 | — |
+| v1.5 | 2026-12-10 | **Task 5/6/7/8/27 已实施并勾验**（L2 批次收官，5 个任务共 32 条验收标准全过）；偏差表补 D-4（refresh token 无处存哈希）、D-5（trace_id 列缺失） | — |
 | v2 | — | 待 proposal B3~B6 拍板后回填：① B3 权限组名落到 Task 6 / T15 ② B4 标注集规模落到 Task 39 ③ B5 TAPD 状态枚举落到 Task 9 / T36 ④ B6 排期落到 §3.4 | — |

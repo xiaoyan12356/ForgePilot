@@ -91,6 +91,9 @@ ignore = [
 "scripts/**" = ["T20", "S603", "S607"]
 # 迁移文件由 Alembic autogenerate 产出，CHECK 约束字面量长度不可控
 "migrations/versions/*.py" = ["E501"]
+# 认证模块里的 token_type / TOKEN_SECRET_ENV 是「令牌类型」与「环境变量名」，
+# 不是硬编码密钥 —— bandit 的 S105/S106/S107 在此是误报
+"src/forgepilot/api/auth/*" = ["S105", "S106", "S107"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["forgepilot"]

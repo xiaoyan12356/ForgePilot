@@ -19,7 +19,12 @@ import pytest_asyncio
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    create_async_engine,
+)
 
 from forgepilot.adapters.db import Base
 
@@ -118,5 +123,26 @@ async def db_engine(migrated_database: str) -> AsyncIterator[AsyncEngine]:
     engine = create_async_engine(migrated_database)
     try:
         yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def db_session(migrated_database: str) -> AsyncIterator[AsyncSession]:
+    """绑定在事务里的会话：用例结束回滚。
+
+    领域层函数签名是 ``AsyncSession``（应用真实调用方式），测试也用会话而不是
+    裸连接，避免为了迁就类型而在测试里到处 ``cast``。
+    """
+    engine = create_async_engine(migrated_database)
+    try:
+        async with engine.connect() as connection:
+            transaction = await connection.begin()
+            session = AsyncSession(bind=connection, expire_on_commit=False)
+            try:
+                yield session
+            finally:
+                await session.close()
+                await transaction.rollback()
     finally:
         await engine.dispose()
