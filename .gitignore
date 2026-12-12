@@ -24,3 +24,6 @@ dist/
 
 # 本地安装/审计日志
 inst*.log
+
+# Superpowers 执行账本与临时产物（每次会话都会变，不入库）
+.superpowers/
