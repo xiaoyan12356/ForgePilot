@@ -63,6 +63,8 @@
 | **D-16** | **审计落库此前从未接线** —— design §5.5 要求「访问越权资源的尝试必记」，`common/audit.py` 的 `AuditWriter` / `audit_denied` 自 Task 7 起就存在，但全仓**没有任何调用点**，`audit_logs` 表一条都没写过。已接到命令接口：越权（401/403）在**独立事务**里写审计 —— 命令失败时它所在的事务已回滚，审计若跟着同一事务写就会一起被回滚，越权尝试反而查不到 | Task 15 | design §5.5 一行 | 补「审计写独立事务」 |
 | **D-17** | **在职判定原先只覆盖能力判定，覆盖不到负责人身份判定** —— `submit_missing_info` / `re_triage` 的发起人是「该单负责人」，判定只比 ID、不看账号状态，因此**已离职的负责人仍能改单**（违反 EDGE-17「离职后权限实时重算」）。已在命令授权入口补在职判定，对全部 5 个命令统一生效 | Task 15 | design §3.1.2 在职一行 | 补「负责人身份判定也要看在职」 |
 | **D-18** | **`tickets` 表补 `must_pass_case_ids` 列**（JSONB，存必跑用例 id 数组）—— proposal A9 要求「`must_pass` 用例集由**每单绑定**（随工单存储，变更需走评审）」，design §4.2.1 的 `tickets` 列定义里没有这一列。已用迁移 0007 补齐；空数组表示「还没绑定」，首次验证时按模块映射写入 | Task 25 | design §4.2.1 tickets 列定义 | 补一列 |
+| **D-19** | **新增错误码 `PR_NOT_FOUND`（404）** —— 按 PR id 取数时 PR 不存在。design §3.1.7 错误码表原无此项（与 D-2 / D-12 同性质） | Task 29 | design §3.1.7 错误码表 | 错误码表补一行 |
+| **D-20** | **合入闸门的 PR 选择口径改为「当前未合入 PR」** —— 原实现取「最新一条 PR」（任何状态），于是「历史 PR 已关闭、最新一条仍 open」时会拿错对象；EDGE-22 要求「以当前未合入 PR 为交付物，历史 PR 归档保留且不参与合入决策」。现与 `domain/delivery/pr.py` 的交付物口径**同源**（`DELIVERABLE_STATES`） | Task 29 | design §3.2.3 第 4 条 | 闸门第 4 条改为「PR 存在且未外部合入」 |
 
 ## 任务进度表
 
@@ -73,7 +75,7 @@
 > - **更新时机**：每个任务收尾时更新一次；批次收口时更新上方统计行与里程碑表。
 > - **完成日期**填实际完成日（`YYYY-MM-DD`），用于回算批次耗时。
 
-**当前进度：31 / 40 完成 · 2 / 7 里程碑收口**
+**当前进度：32 / 40 完成 · 2 / 7 里程碑收口**
 
 ### 逐任务进度
 
@@ -111,7 +113,7 @@
 | ☑ | 19 | 实现执行环境注册、分配与不可用降级 | L8 | 已完成 | 2026-12-11 | 断连不是修复失败 |
 | ☑ | 20 | 实现任务超时熔断与断点续跑 | L8 | 已完成 | 2026-12-11 | 续跑复用同一轮 |
 | ☑ | 25 | 实现验证服务与验证结论对象 | L8 | 已完成 | 2026-12-12 | 三态结论 + 每单绑定 must_pass；7 项变异检验全部被捕获 |
-| ☐ | 29 | 实现 PR 产出与回读 | L8 | 待开始 | | |
+| ☑ | 29 | 实现 PR 产出与回读 | L8 | 已完成 | 2026-12-12 | 推分支→建 PR→落库；交付物口径与闸门同源（D-20） |
 | ☑ | 35 | 实现 CI 门禁与红线巡检 | L8 | 已完成 | 2026-12-12 | 4 个门禁脚本 + 独立 gates workflow；自测覆盖率 95.8% |
 | ☐ | 26 | 实现仅重跑验证接口 | L9 | 待开始 | | |
 | ☐ | 28 | 实现证据包物化 | L9 | 待开始 | | |
@@ -1697,4 +1699,5 @@ L10 验收收口（3）        T37  T38  T40
 | v1.14 | 2026-12-12 | **Task 15 已实施并勾验**（权限越权矩阵，7 条验收标准全过）：新增 `tests/security/matrix.py`（矩阵生成器，5 主体 × 5 命令 × 3 资源 = 75 组，用例列表不手写）与 `tests/security/test_authz_matrix.py`（93 个用例）；CI 增独立 job「越权矩阵」。矩阵**逮到两个真实缺陷**：① `audit_logs` 自 Task 7 起从未被写入过（`AuditWriter` 无任何调用点），越权不留痕 —— 已接到命令接口，写在**独立事务**里（D-16）；② 已离职账号若是工单负责人，`submit_missing_info` / `re_triage` 仍被放行（负责人判定只比 ID 不看在职状态，违反 EDGE-17）—— 已在命令授权入口补在职判定（D-17）。**5 项变异检验**全部被捕获，含「审计写进命令同一事务」这一项（61 个用例失败） | — |
 | v1.15 | 2026-12-12 | **Task 35 已实施并勾验**（CI 门禁与红线巡检，7 条验收标准全过）：新增 `scripts/ci/`（`check_redlines.py` / `check_state_writes.py` + `.sh` / `check_contract.py` / `check_transitions.py` / `gatelib.py`）、`.github/workflows/gates.yml`（红线、契约、门禁自测、密钥扫描四个 job）、`docs/openapi-baseline.json`（16 条路径的契约基线）、`tests/ci/test_gates.py`（48 个用例，门禁脚本自测覆盖率 **95.8%**，含「检出违规样例」的正向用例）。红线巡检覆盖 5 条：CI pipeline 定义 / 训练脚本与权重文件与训练框架依赖 / 自建角色表 / 后台自动调 merge / 插件 import 领域层。转换表覆盖检查要求 6 条合法转换各挂 AC·EDGE 编号且编号在 proposal 里真实存在。AC-02 静态扫描确认**真实仓库里写状态的位置数 = 1**（`state_machine.py`），INSERT 与只改 `triage_state` 的更新不误报。顺带修好 `migrations/versions/0005` 的 ruff format（CI 的 lint job 会红） | — |
 | v1.16 | 2026-12-12 | **Task 25 已实施并勾验**（验证服务与验证结论对象，8 条验收标准全过）：新增 `src/forgepilot/orchestration/verify/`（`service.py` / `must_pass.py`）与 `tests/orchestration/test_verify.py`（18 个用例）；迁移 0007 给 `tickets` 补 `must_pass_case_ids` 列（D-18）。三态结论：`PASS` / `FAIL` / `UNVERIFIABLE`（CI 不可用时降级为 `UNVERIFIABLE`，**既不等于 PASS 也不等于 FAIL**）；`source = forgepilot`（由平台自己记录的本次运行结果算出，不读 CI 平台的最终状态）；`run_ids` 可回溯到具体一次运行；结论以 `verification.completed` 事件发出；`must_pass` 按模块映射、**每单绑定**（工单可覆盖，绑定后不随模块映射变化）。**7 项变异检验**全部被捕获 | — |
+| v1.17 | 2026-12-12 | **Task 29 已实施并勾验**（PR 产出与回读，7 条验收标准全过）：新增 `src/forgepilot/domain/delivery/pr.py`（PR 落库、round↔PR 1:N、平台侧状态回读、PR 导领数据包）、`src/forgepilot/api/routes/prs.py`（`GET /prs/{pr_id}/review`）、`tests/domain/test_pr.py`（15 个用例）。命名一律带 ticket 号（分支固定 `forgepilot/<ticket_no>`，commit message 与 PR 标题含 ticket 号）；推送成功才建 PR，Git 不可用时失败停在「推分支」且不落 PR 记录；平台侧直接合入可回读到 `merged` + 合入人；**交付物口径统一为「当前未合入 PR」**，合入闸门同步改用同一口径（D-20），历史 PR 归档保留但不参与合入决策。契约基线同步更新（新增 1 条路径）。**7 项变异检验**全部被捕获 | — |
 | v2 | — | 待 proposal B3~B6 拍板后回填：① B3 权限组名落到 Task 6 / T15 ② B4 标注集规模落到 Task 39 ③ B5 TAPD 状态枚举落到 Task 9 / T36 ④ B6 排期落到 §3.4 | — |

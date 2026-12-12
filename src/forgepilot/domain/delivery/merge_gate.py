@@ -5,7 +5,7 @@
 1. 发起人是该单所属模块 owner（或代理 owner）？ 否 → 403 ``FORBIDDEN_NOT_OWNER``
 2. 存在暂存意见（``DRAFT`` / ``PENDING_NEXT_ROUND``）？ 是 → 422 ``PENDING_REVIEW_OPINIONS``
 3. ``verification_result.overall == PASS``？ 否 → 422 ``VERIFICATION_NOT_PASSED``
-4. PR 状态是 open 且未外部合入？ 否 → 409 ``PR_NOT_MERGEABLE``
+4. PR 存在（未合入、未关闭）且未在外部合入？ 否 → 409 ``PR_NOT_MERGEABLE``
 5. 合入子状态机允许进入「合并中」？ 否 → 409 ``PR_NOT_MERGEABLE``
 
 顺序**不能改**：owner 校验排在意见与验证结论之前 —— 否则非 owner 能通过
@@ -25,6 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from forgepilot.adapters.db.models import Pr, Task, Ticket, VerificationResult
+from forgepilot.domain.delivery.pr import DELIVERABLE_STATES as PR_DELIVERABLE_STATES
 from forgepilot.domain.errors import MergeGateError
 from forgepilot.domain.review.opinions import STATUS_DRAFT, STATUS_PENDING_NEXT_ROUND
 
@@ -34,8 +35,9 @@ HELD_OPINION_STATUSES = (STATUS_DRAFT, STATUS_PENDING_NEXT_ROUND)
 #: 合入子状态机允许进入「合并中」的起始状态（design §3.2.3 第 5 条）
 MERGEABLE_MERGE_STATES = ("NOT_STARTED",)
 
-#: PR 必须处于的状态（design §3.2.3 第 4 条）
-MERGEABLE_PR_STATES = ("open",)
+#: PR 必须处于的状态（design §3.2.3 第 4 条）。
+#: 与「交付物」口径**同源** —— 已合入 / 已关闭的 PR 不参与合入决策（EDGE-22）。
+DELIVERABLE_STATES = PR_DELIVERABLE_STATES
 
 #: 在途任务的状态（EDGE-08 工单级互斥）
 ACTIVE_TASK_STATUSES = ("排队中", "准备环境", "执行中", "验证中")
@@ -90,20 +92,13 @@ async def evaluate_merge_gate(
             details={"ticket_id": str(ticket_id), "overall": verification},
         )
 
-    pr = await _latest_pr(session, ticket_id)
+    pr = await _deliverable_pr(session, ticket_id)
     if pr is None:
         return GateDecision(
             allowed=False,
-            reason="这张单没有 PR",
+            reason="这张单没有可合入的 PR",
             code="PR_NOT_MERGEABLE",
             details={"ticket_id": str(ticket_id)},
-        )
-    if pr["state"] not in MERGEABLE_PR_STATES:
-        return GateDecision(
-            allowed=False,
-            reason=f"PR 状态是 {pr['state']}，不能合入",
-            code="PR_NOT_MERGEABLE",
-            details={"ticket_id": str(ticket_id), "pr_state": pr["state"]},
         )
     if pr["external_merge"]:
         return GateDecision(
@@ -178,12 +173,16 @@ async def _latest_verification(session: AsyncSession, ticket_id: uuid.UUID) -> s
     return None if row is None else row[0]
 
 
-async def _latest_pr(session: AsyncSession, ticket_id: uuid.UUID) -> dict[str, Any] | None:
-    """最新一轮的 PR。"""
+async def _deliverable_pr(session: AsyncSession, ticket_id: uuid.UUID) -> dict[str, Any] | None:
+    """当前未合入的 PR —— 也就是「交付物」。
+
+    与 :func:`forgepilot.domain.delivery.pr.current_deliverable` 同一个口径：
+    历史 PR（已合入 / 已关闭）归档保留，但**不参与合入决策**（EDGE-22）。
+    """
     row = (
         await session.execute(
             select(Pr.state, Pr.merge_state, Pr.external_merge, Pr.pr_no)
-            .where(Pr.ticket_id == ticket_id)
+            .where(Pr.ticket_id == ticket_id, Pr.state.in_(DELIVERABLE_STATES))
             .order_by(Pr.round_no.desc().nullslast(), Pr.created_at.desc())
             .limit(1)
         )

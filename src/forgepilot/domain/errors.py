@@ -113,3 +113,13 @@ class MergeGateError(DomainError):
         super().__init__(message, details=details)
         self.error_code = code
         self.http_status = http_status
+
+
+class PrNotFoundError(DomainError):
+    """PR 不存在。
+
+    错误码是 design §3.1.7 之外的补充，需回填该表（与 D-2 / D-12 同性质）。
+    """
+
+    error_code = "PR_NOT_FOUND"
+    http_status = 404
