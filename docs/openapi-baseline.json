@@ -84,6 +84,45 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "MergeStatusBody": {
+        "description": "平台侧观察到的 PR 状态。\n\n由 webhook 携带，或由轮询作业（:mod:`forgepilot.workers.merge_sync`）读回后传入。",
+        "properties": {
+          "merged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merged At"
+          },
+          "merged_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merged By"
+          },
+          "state": {
+            "description": "平台侧 PR 状态：open / merged / closed",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "MergeStatusBody",
+        "type": "object"
+      },
       "OpinionCreateRequest": {
         "description": "提交意见的请求体。",
         "properties": {
@@ -447,6 +486,68 @@
         ]
       }
     },
+    "/api/v1/prs/{pr_id}/merge": {
+      "post": {
+        "description": "受理一次合入请求（**异步受理**：返回受理凭据，不等合入跑完）。",
+        "operationId": "request_merge_api_v1_prs__pr_id__merge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pr_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pr Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Request Merge Api V1 Prs  Pr Id  Merge Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Merge",
+        "tags": [
+          "pr-merge"
+        ]
+      }
+    },
     "/api/v1/prs/{pr_id}/review": {
       "get": {
         "description": "读一份 PR 的导领数据包。",
@@ -506,6 +607,78 @@
         "summary": "Read Pr Review",
         "tags": [
           "prs"
+        ]
+      }
+    },
+    "/api/v1/prs/{pr_id}/sync-merge-status": {
+      "post": {
+        "description": "回读外部合入（EDGE-13）：平台说已合入 → 回写并把工单置为已完成。\n\n权限口径是 **can_merge**（该单所属模块的 owner）而不是 can_view ——\n这个端点由 webhook / 轮询触发，报告的是「这张单能不能合入」，按可见性判会\n把模块 owner 挡在门外（can_view 只认负责人 / 代理人，design §3.1.2）。",
+        "operationId": "sync_merge_status_api_v1_prs__pr_id__sync_merge_status_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pr_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pr Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Sync Merge Status Api V1 Prs  Pr Id  Sync Merge Status Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Merge Status",
+        "tags": [
+          "pr-merge"
         ]
       }
     },

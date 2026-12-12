@@ -25,6 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from forgepilot.adapters.db.models import Pr, Task, Ticket, VerificationResult
+from forgepilot.domain.delivery.merge_state import MERGEABLE_MERGE_STATES
 from forgepilot.domain.delivery.pr import DELIVERABLE_STATES as PR_DELIVERABLE_STATES
 from forgepilot.domain.errors import MergeGateError
 from forgepilot.domain.review.opinions import STATUS_DRAFT, STATUS_PENDING_NEXT_ROUND
@@ -32,8 +33,9 @@ from forgepilot.domain.review.opinions import STATUS_DRAFT, STATUS_PENDING_NEXT_
 #: 暂存意见的状态口径（AC-11①）：草稿与待下一轮的意见都算「还没处理」
 HELD_OPINION_STATUSES = (STATUS_DRAFT, STATUS_PENDING_NEXT_ROUND)
 
-#: 合入子状态机允许进入「合并中」的起始状态（design §3.2.3 第 5 条）
-MERGEABLE_MERGE_STATES = ("NOT_STARTED",)
+#: 合入子状态机允许进入「合并中」的起始状态（design §3.2.3 第 5 条）——
+#: 从 :mod:`forgepilot.domain.delivery.merge_state` 导入，与执行器共用同一份口径：
+#: 「合并失败」也在其中（失败可重试，且它**不**触发「禁止重复合入」）。
 
 #: PR 必须处于的状态（design §3.2.3 第 4 条）。
 #: 与「交付物」口径**同源** —— 已合入 / 已关闭的 PR 不参与合入决策（EDGE-22）。

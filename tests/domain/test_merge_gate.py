@@ -427,7 +427,8 @@ def test_no_merge_call_path_without_user_request_context() -> None:
     """X4 红线：合入只能由人发起。
 
     判定方式（grep）：闸门的两个入口只允许被命令服务调用，而命令服务一定带
-    principal；Git 适配器的 ``merge_pull_request`` 不允许被任何模块调用。
+    principal；Git 适配器的 ``merge_pull_request`` 只允许被**合入执行器**调用
+    （它只执行已被人受理的合入请求），后台模块一律不允许。
     """
     gate_callers: set[str] = set()
     git_merge_callers: set[str] = set()
@@ -446,12 +447,18 @@ def test_no_merge_call_path_without_user_request_context() -> None:
         if re.search(r"\bmerge_pull_request\s*\(", text) and relative != "adapters/git.py":
             git_merge_callers.add(relative)
 
-    assert gate_callers == {"domain/tickets/commands.py"}, (
+    # 闸门的调用方只能是**人发起的**两条路径：命令服务（command=merge）与
+    # PR 级合入接口（POST /prs/{id}/merge）。两者都带 principal。
+    assert gate_callers == {"domain/tickets/commands.py", "domain/delivery/merge.py"}, (
         f"闸门出现了预期外的调用方：{sorted(gate_callers)}"
     )
-    assert git_merge_callers == set(), (
+    assert git_merge_callers <= {"domain/delivery/merge.py"}, (
         f"合入动作出现了无用户请求上下文的调用方：{sorted(git_merge_callers)}"
     )
+    assert not any(
+        relative.startswith(("workers/", "host/", "orchestration/"))
+        for relative in git_merge_callers
+    ), f"后台模块发起了合入：{sorted(git_merge_callers)}"
 
 
 def test_command_service_requires_a_principal_for_merge() -> None:

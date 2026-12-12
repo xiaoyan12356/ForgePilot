@@ -99,8 +99,18 @@ ROLE_TABLE_NAMES = (
     "acl",
 )
 
-#: 允许调用 merge 的唯一文件（Git 适配器本身）
+#: Git 适配器本身 —— merge 的**实现**在这里
 MERGE_CALL_ALLOWED = "src/forgepilot/adapters/git.py"
+
+#: 合入执行器 —— 唯一允许**调用** merge 的地方（只跑已被人受理的合入请求）
+MERGE_EXECUTOR = "src/forgepilot/domain/delivery/merge.py"
+
+#: 后台模块 —— **绝不允许**发起合入（X4：合入只能由人点「同意合入」发起）
+BACKGROUND_PREFIXES = (
+    "src/forgepilot/workers/",
+    "src/forgepilot/host/",
+    "src/forgepilot/orchestration/",
+)
 
 #: 插件层目录 —— 不得 import 领域层
 PLUGIN_PREFIX = "src/forgepilot/host/plugins/"
@@ -226,19 +236,33 @@ def _check_role_tables(files: Mapping[str, str]) -> list[Violation]:
 
 
 def _check_background_merge(files: Mapping[str, str]) -> list[Violation]:
+    """X4：合入只能由人发起。
+
+    - **后台模块**（workers / host / orchestration）里出现 merge 调用 = 越界：
+      那正是 proposal X4 表里写明的越界样例「后台任务自动调 merge API」。
+    - 合入执行器（:data:`MERGE_EXECUTOR`）是**唯一**允许调用 merge 的地方 ——
+      它只执行已被人受理的合入请求。
+    """
     violations: list[Violation] = []
     pattern = re.compile(r"\bmerge_pull_request\s*\(")
     for path, content in files.items():
         if not path.startswith("src/") or not path.endswith(".py"):
             continue
-        if path == MERGE_CALL_ALLOWED:
+        if path in (MERGE_CALL_ALLOWED, MERGE_EXECUTOR):
             continue
         for match in pattern.finditer(content):
+            if path.startswith(BACKGROUND_PREFIXES):
+                message = "后台任务出现 merge 调用 —— 合入只能由人发起（X4 不做自动合入）"
+            else:
+                message = (
+                    "合入调用出现在合入执行器之外 —— "
+                    "只有 domain/delivery/merge.py 可以执行已受理的合入"
+                )
             violations.append(
                 Violation(
                     RULE_BACKGROUND_MERGE,
                     path,
-                    "后台路径出现 merge 调用 —— 合入只能由人发起（X4 不做自动合入）",
+                    message,
                     line=line_of(content, match.start()),
                 )
             )

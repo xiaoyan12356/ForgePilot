@@ -123,3 +123,13 @@ class PrNotFoundError(DomainError):
 
     error_code = "PR_NOT_FOUND"
     http_status = 404
+
+
+class MergeStateError(DomainError):
+    """合入子状态机的非法流转。
+
+    错误码是 design §3.1.7 之外的补充，需回填该表（与 D-2 / D-12 同性质）。
+    """
+
+    error_code = "INVALID_MERGE_STATE"
+    http_status = 409

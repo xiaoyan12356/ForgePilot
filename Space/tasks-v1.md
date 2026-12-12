@@ -65,6 +65,10 @@
 | **D-18** | **`tickets` 表补 `must_pass_case_ids` 列**（JSONB，存必跑用例 id 数组）—— proposal A9 要求「`must_pass` 用例集由**每单绑定**（随工单存储，变更需走评审）」，design §4.2.1 的 `tickets` 列定义里没有这一列。已用迁移 0007 补齐；空数组表示「还没绑定」，首次验证时按模块映射写入 | Task 25 | design §4.2.1 tickets 列定义 | 补一列 |
 | **D-19** | **新增错误码 `PR_NOT_FOUND`（404）** —— 按 PR id 取数时 PR 不存在。design §3.1.7 错误码表原无此项（与 D-2 / D-12 同性质） | Task 29 | design §3.1.7 错误码表 | 错误码表补一行 |
 | **D-20** | **合入闸门的 PR 选择口径改为「当前未合入 PR」** —— 原实现取「最新一条 PR」（任何状态），于是「历史 PR 已关闭、最新一条仍 open」时会拿错对象；EDGE-22 要求「以当前未合入 PR 为交付物，历史 PR 归档保留且不参与合入决策」。现与 `domain/delivery/pr.py` 的交付物口径**同源**（`DELIVERABLE_STATES`） | Task 29 | design §3.2.3 第 4 条 | 闸门第 4 条改为「PR 存在且未外部合入」 |
+| **D-21** | **「合入」有两条路径并存** —— design §4.6 的转换表把 `merge` 命令定义为直接落到「已完成」，而 §1.4.3 要求「合入**成功后**才落状态」。T30 按 spec 的输出路径实现了 PR 级**异步受理**入口（`POST /prs/{id}/merge`）：受理即返回凭据，合入失败**不**置工单为已完成且可重试。`merge` 命令仍是「状态级」快捷路径（会直接落「已完成」）。统一两者需要改冻结的转换表（§4.6），不在 T30 的范围内 | Task 30 | design §4.6 转换表 | 转换表要补「合入中」中间态 |
+| **D-22** | **X4 红线巡检的口径细化** —— 原判据是「`merge_pull_request` 无任何调用方」；有了合入执行器之后改为「合入调用只允许出现在 `domain/delivery/merge.py`（由人受理后执行），后台模块（workers / host / orchestration）一律不允许」 | Task 30 / Task 35 | design §7.4 红线巡检 | 巡检规则加「后台模块」这一档 |
+| **D-23** | **新增错误码 `INVALID_MERGE_STATE`（409）** —— 合入子状态机的非法流转 | Task 30 | design §3.1.7 错误码表 | 错误码表补一行 |
+| **D-24** | **工单详情补 `allowed_commands` 字段** —— design §3.2.1 的错误 details 里已有 `allowed_commands`，但读模型没有；前端判断按钮能否点击需要它。外部合入后工单已是「已完成」，该字段自然不再包含 `merge` | Task 30 | design §3.3 工单详情 | 详情接口补一个字段 |
 
 ## 任务进度表
 
@@ -75,7 +79,7 @@
 > - **更新时机**：每个任务收尾时更新一次；批次收口时更新上方统计行与里程碑表。
 > - **完成日期**填实际完成日（`YYYY-MM-DD`），用于回算批次耗时。
 
-**当前进度：32 / 40 完成 · 3 / 7 里程碑收口**
+**当前进度：33 / 40 完成 · 3 / 7 里程碑收口**
 
 ### 逐任务进度
 
@@ -117,7 +121,7 @@
 | ☑ | 35 | 实现 CI 门禁与红线巡检 | L8 | 已完成 | 2026-12-12 | 4 个门禁脚本 + 独立 gates workflow；自测覆盖率 95.8% |
 | ☐ | 26 | 实现仅重跑验证接口 | L9 | 待开始 | | |
 | ☐ | 28 | 实现证据包物化 | L9 | 待开始 | | |
-| ☐ | 30 | 实现合入执行与外部合入回读 | L9 | 待开始 | | |
+| ☑ | 30 | 实现合入执行与外部合入回读 | L9 | 已完成 | 2026-12-12 | 异步受理 + 合入子状态机 + 外部合入回读；8 项变异检验全部被捕获 |
 | ☐ | 37 | 实现边界场景自动化用例套件 | L10 | 待开始 | | |
 | ☐ | 38 | 实现性能基线核对与压测 | L10 | 待开始 | | |
 | ☐ | 40 | 实现三端一致性与整体验收回归套件 | L10 | 待开始 | | |
@@ -1701,4 +1705,5 @@ L10 验收收口（3）        T37  T38  T40
 | v1.16 | 2026-12-12 | **Task 25 已实施并勾验**（验证服务与验证结论对象，8 条验收标准全过）：新增 `src/forgepilot/orchestration/verify/`（`service.py` / `must_pass.py`）与 `tests/orchestration/test_verify.py`（18 个用例）；迁移 0007 给 `tickets` 补 `must_pass_case_ids` 列（D-18）。三态结论：`PASS` / `FAIL` / `UNVERIFIABLE`（CI 不可用时降级为 `UNVERIFIABLE`，**既不等于 PASS 也不等于 FAIL**）；`source = forgepilot`（由平台自己记录的本次运行结果算出，不读 CI 平台的最终状态）；`run_ids` 可回溯到具体一次运行；结论以 `verification.completed` 事件发出；`must_pass` 按模块映射、**每单绑定**（工单可覆盖，绑定后不随模块映射变化）。**7 项变异检验**全部被捕获 | — |
 | v1.17 | 2026-12-12 | **Task 29 已实施并勾验**（PR 产出与回读，7 条验收标准全过）：新增 `src/forgepilot/domain/delivery/pr.py`（PR 落库、round↔PR 1:N、平台侧状态回读、PR 导领数据包）、`src/forgepilot/api/routes/prs.py`（`GET /prs/{pr_id}/review`）、`tests/domain/test_pr.py`（15 个用例）。命名一律带 ticket 号（分支固定 `forgepilot/<ticket_no>`，commit message 与 PR 标题含 ticket 号）；推送成功才建 PR，Git 不可用时失败停在「推分支」且不落 PR 记录；平台侧直接合入可回读到 `merged` + 合入人；**交付物口径统一为「当前未合入 PR」**，合入闸门同步改用同一口径（D-20），历史 PR 归档保留但不参与合入决策。契约基线同步更新（新增 1 条路径）。**7 项变异检验**全部被捕获 | — |
 | v1.18 | 2026-12-12 | **推送后 CI 首次真跑，M1 里程碑收口**。此前 18 次运行全是 0 job（`services.image` 用了 `env` 上下文，GitHub 在该位置不支持 `env`），流水线从未真正执行过任何一步。修复后 CI 8 个 job 与门禁 4 个 job 全部转绿。过程中查出并修好三处**此前从未暴露**的真实缺陷：① `alembic check` 检出 `tickets.must_pass_case_ids` 的 server_default 漂移（迁移写了 `'[]'::jsonb`、模型只有 Python 侧 default）——模型补齐，不改已发布的迁移历史；② 前端 `vite.config.ts` 用了 `process.env` 却没装 `@types/node`，tsc 报 TS2580 —— 补 devDependency；③ **锁文件漂移检查的真正根因是时区** —— uv 把裸日期（`2026-12-10`）按**本地时区的当天末尾**解析，Windows（UTC+8）比 UTC 早 8 小时，`boto3 1.44.23` 恰在 `2026-12-10T20:18Z` 上传，两端解析结果因此不同；改用显式 UTC 时刻 `2026-12-10T23:59:59Z`，并在 Linux 容器与 Windows 本机分别逐字复刻 CI 的 lock job 验证 | — |
+| v1.19 | 2026-12-12 | **Task 30 已实施并勾验**（合入执行与外部合入回读，8 条验收标准全过）：新增 `src/forgepilot/domain/delivery/merge_state.py`（合入子状态机：未开始→合并中→已合入/合并失败，**失败可重试**且不触发「禁止重复合入」）、`domain/delivery/merge.py`（受理 / 执行 / 外部合入回写）、`api/routes/pr_merge.py`（`POST /prs/{id}/merge` 异步受理、`POST /prs/{id}/sync-merge-status`）、`workers/merge_sync.py`（5 分钟轮询回读，**只读不发起**）、`tests/domain/test_merge.py`（13 个用例）。合入**异步受理**：接口只跑闸门 5 条 + 把 `merge_state` 推到「合并中」就返回受理凭据，不等合入跑完；合入失败回执标红（`merge_error` 落库）、**工单不置为已完成**、可重试；外部合入回写 `external_merge = true` 并把工单置为「已完成」（走状态机的事件通道，AC-02 唯一写入口不受影响）；`pr.merged` 事件的 `external` 字段区分内部 / 外部合入。工单详情补 `allowed_commands` 字段 —— 外部合入后自然不再含 `merge`。**8 项变异检验**全部被捕获 | — |
 | v2 | — | 待 proposal B3~B6 拍板后回填：① B3 权限组名落到 Task 6 / T15 ② B4 标注集规模落到 Task 39 ③ B5 TAPD 状态枚举落到 Task 9 / T36 ④ B6 排期落到 §3.4 | — |

@@ -44,6 +44,8 @@ EVIDENCE_MATERIALIZED = "evidence.materialized"
 TICKET_READY_FOR_REVIEW = "ticket.ready_for_review"
 PR_MERGED = "pr.merged"
 PR_MERGE_FAILED = "pr.merge_failed"
+#: 合入**受理**事件（人点了「同意合入」，异步受理语义，design §1.4.3）
+PR_MERGE_REQUESTED = "pr.merge_requested"
 OPINION_CREATED = "opinion.created"
 OPINION_CONSUMED = "opinion.consumed"
 ENVIRONMENT_UNAVAILABLE = "environment.unavailable"

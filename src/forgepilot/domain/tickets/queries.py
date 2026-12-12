@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from forgepilot.adapters.db.models import OutboxEvent, Ticket, TicketRound
 from forgepilot.domain.authz.capabilities import PrincipalContext
 from forgepilot.domain.common.pagination import Cursor, Page
+from forgepilot.domain.tickets.transitions import allowed_commands as legal_commands
 
 # --- 页签 -------------------------------------------------------------------
 TAB_ALL = "全部"
@@ -140,6 +141,9 @@ class TicketDetailRecord:
     external_merged: bool = False
     merged_pr_id: uuid.UUID | None = None
     created_at: datetime | None = None
+    #: 当前状态下允许的命令（design §4.6 转换表）。前端据此决定按钮是否可点 ——
+    #: 外部合入后工单已是「已完成」，这里就不再有 merge。
+    allowed_commands: list[str] = field(default_factory=list)
 
     def to_payload(self) -> dict[str, Any]:
         """detail = summary + 补充字段；**缺省字段一律省略，不返回 null**（design §3.1.1）。"""
@@ -160,6 +164,7 @@ class TicketDetailRecord:
         payload["triage_state"] = self.triage_state
         payload["external_closed"] = self.external_closed
         payload["external_merged"] = self.external_merged
+        payload["allowed_commands"] = list(self.allowed_commands)
         for key, value in optional.items():
             if value is not None:
                 payload[key] = value
@@ -381,6 +386,7 @@ async def get_ticket_detail(
         target_repo=row.target_repo,
         external_closed=row.external_closed,
         external_merged=row.external_merged,
+        allowed_commands=list(legal_commands(row.status)),
         merged_pr_id=row.merged_pr_id,
         created_at=row.created_at,
     )
