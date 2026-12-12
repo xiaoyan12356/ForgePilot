@@ -82,6 +82,7 @@ SUBSCRIBED_EVENT_TYPES: tuple[str, ...] = (
     "task.created",
     "task.progress",
     "task.artifact_ready",
+    "task.failed",
     "evidence.materialized",
     "opinion.created",
     "opinion.consumed",

@@ -36,6 +36,9 @@ TICKET_READY = "ticket.ready"
 TASK_CREATED = "task.created"
 TASK_PROGRESS = "task.progress"
 TASK_ARTIFACT_READY = "task.artifact_ready"
+#: 任务没能跑完（超时熔断 / 步数上限 / 失败）——
+#: 载荷里带 ``error_code``，告警级别由它决定（design §7.3）
+TASK_FAILED = "task.failed"
 VERIFICATION_COMPLETED = "verification.completed"
 EVIDENCE_MATERIALIZED = "evidence.materialized"
 TICKET_READY_FOR_REVIEW = "ticket.ready_for_review"

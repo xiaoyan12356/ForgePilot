@@ -29,6 +29,10 @@ dependencies = [
     "opentelemetry-sdk>=1.27,<2.0",
     "opentelemetry-instrumentation-fastapi>=0.48b0,<1.0",
     "prometheus-client>=0.20,<1.0",
+    # design §3.1.3 / Task 18：自动修复时间窗按 Asia/Shanghai 判定。
+    # zoneinfo 在没有系统时区库的平台（Windows、slim 容器镜像）上找不到
+    # 时区数据，因此显式依赖 tzdata。
+    "tzdata>=2024.1",
 ]
 
 [project.optional-dependencies]

@@ -251,6 +251,7 @@ _EVENT_TITLES: dict[str, str] = {
     "task.created": "已开始处理",
     "task.progress": "处理进行中",
     "task.artifact_ready": "已产出改动",
+    "task.failed": "处理未完成",
     "evidence.materialized": "证据已归档",
     "opinion.created": "收到一条评审意见",
     "opinion.consumed": "评审意见已处理",
@@ -274,6 +275,7 @@ _EVENT_DEFAULT_LEVEL: dict[str, AlertLevel] = {
     "task.created": AlertLevel.P3,
     "task.progress": AlertLevel.P3,
     "task.artifact_ready": AlertLevel.P3,
+    "task.failed": AlertLevel.P2,
     "evidence.materialized": AlertLevel.P3,
     "opinion.created": AlertLevel.P3,
     "opinion.consumed": AlertLevel.P3,
@@ -479,6 +481,10 @@ def _plain_body(event_type: str, payload: dict[str, Any], level: AlertLevel) -> 
 
     if event_type == "environment.unavailable":
         return f"{SYSTEM_CAUSE_MARKER}：处理环境暂不可用，改动未丢失，环境恢复后会重新安排。"
+
+    if event_type == "task.failed":
+        # 熔断 / 失败：改动保留在沙箱里，可以改派环境续跑
+        return "这次处理没有跑完，已产出的改动保留，可以重新安排执行环境后续跑。"
 
     if event_type == "dependency.degraded":
         return "部分依赖暂时不可用，相关功能可能会延后。"
