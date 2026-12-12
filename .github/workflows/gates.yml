@@ -1,0 +1,82 @@
+name: 门禁
+
+# design §7.4「CI 门禁」：把 proposal 的红线与 AC-02 的判定规则做成自动检查。
+# 任何一项失败 → 本 workflow 为红 → PR 不可合并。
+#
+# 与常规 CI（ci.yml）分开：门禁失败要一眼看见是哪条红线越界，
+# 混在整体流水线里容易被淹掉。
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+concurrency:
+  group: gates-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  redlines:
+    name: 红线巡检 / AC-02 / 转换表覆盖
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - run: pip install --require-hashes -r requirements.lock
+      - run: pip install --no-deps -e .
+      - name: 红线巡检（X1~X13 / AC-13）
+        run: python scripts/ci/check_redlines.py
+      - name: 状态写入扫描（AC-02 唯一写入口）
+        run: python scripts/ci/check_state_writes.py
+      - name: 状态写入扫描（shell 包装，验证 .sh 入口可用）
+        run: bash scripts/ci/check_state_writes.sh
+      - name: 转换表覆盖标记（ADR-011）
+        run: python scripts/ci/check_transitions.py
+
+  contract:
+    name: 契约检查（破坏性变更阻断）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - run: pip install --require-hashes -r requirements.lock
+      - run: pip install --no-deps -e .
+      - name: 与基线比对
+        run: python scripts/ci/check_contract.py
+
+  gates-selftest:
+    name: 门禁自测
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - run: pip install --require-hashes -r requirements-dev.lock
+      - run: pip install --no-deps -e .
+      # 门禁脚本自身的覆盖率低于 80% 就失败 —— 门禁不可信就等于没有门禁
+      - run: pytest tests/ci/ -v --cov=scripts/ci --cov-report=term-missing --cov-fail-under=80
+
+  secret-scan:
+    name: 密钥扫描
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
