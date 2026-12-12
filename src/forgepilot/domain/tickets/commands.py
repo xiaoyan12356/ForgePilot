@@ -25,7 +25,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from forgepilot.adapters.db.models import Opinion, Ticket
+from forgepilot.adapters.db.models import Opinion, Pr, Ticket
 from forgepilot.domain.authz.capabilities import (
     CAN_MERGE,
     CAN_START_REPAIR,
@@ -39,9 +39,11 @@ from forgepilot.domain.delivery.merge_gate import (
     is_ticket_owner,
     raise_for_decision,
 )
+from forgepilot.domain.delivery.pr import PR_MERGED
 from forgepilot.domain.errors import (
     ForbiddenNotOwnerError,
     InvalidCommandError,
+    MergeGateError,
     ReviewOpinionRequiredError,
     TaskAlreadyRunningError,
     TicketNotFoundError,
@@ -271,6 +273,15 @@ class CommandService:
             return
 
         if command == REQUEST_CHANGES:
+            # EDGE-15：已合入的 PR 不可返修 —— 先判这个，再判「有没有意见」，
+            # 否则报出来的是 422「返修前必须先有意见」，把人引向错的原因。
+            if await self._has_merged_pr(request.ticket_id):
+                raise MergeGateError(
+                    "PR_NOT_MERGEABLE",
+                    "已合入的 PR 不可返修",
+                    details={"ticket_id": str(request.ticket_id)},
+                    http_status=409,
+                )
             if not await self._has_held_opinion(request.ticket_id):
                 raise ReviewOpinionRequiredError(
                     "返修前必须先留下评审意见",
@@ -281,6 +292,15 @@ class CommandService:
         if command == MERGE:
             decision = await evaluate_merge_gate(self._session, ticket_id=request.ticket_id)
             raise_for_decision(decision)
+
+    async def _has_merged_pr(self, ticket_id: uuid.UUID) -> bool:
+        """这张单有没有已合入的 PR（EDGE-15）。"""
+        row = (
+            await self._session.execute(
+                select(Pr.id).where(Pr.ticket_id == ticket_id, Pr.state == PR_MERGED).limit(1)
+            )
+        ).first()
+        return row is not None
 
     async def _has_held_opinion(self, ticket_id: uuid.UUID) -> bool:
         """这张单上是否有可返修的意见（草稿或待下一轮）。"""

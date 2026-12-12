@@ -206,6 +206,7 @@ class MergeService:
             MERGE_MERGED,
             merged_by=merged_by,
             merged_at=merged_at,
+            state=PR_MERGED,
         )
         await self._finish_ticket(pr.ticket_id, reason="合入完成")
         await self._events.publish(
@@ -272,6 +273,7 @@ class MergeService:
             merged_by=merged_by,
             merged_at=merged_at,
             external_merge=True,
+            state=PR_MERGED,
         )
         await self._finish_ticket(pr.ticket_id, reason="外部合入")
         await self._events.publish(
@@ -337,8 +339,11 @@ class MergeService:
         merged_at: datetime | None = None,
         external_merge: bool | None = None,
         merge_error: dict[str, Any] | None = None,
+        state: str | None = None,
     ) -> None:
         values: dict[str, Any] = {"merge_state": merge_state}
+        if state is not None:
+            values["state"] = state
         if merged_by is not None:
             values["merged_by"] = merged_by
         if merged_at is not None:
