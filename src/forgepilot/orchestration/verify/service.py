@@ -23,15 +23,15 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from forgepilot.adapters.db.models import Ticket, VerificationResult
-from forgepilot.domain.errors import TicketNotFoundError
+from forgepilot.adapters.db.models import Ticket, TicketRound, VerificationResult
+from forgepilot.domain.errors import DomainError, TicketNotFoundError
 from forgepilot.domain.events.publisher import VERIFICATION_COMPLETED, EventPublisher
 from forgepilot.orchestration.verify.must_pass import bind_must_pass
 
@@ -101,6 +101,63 @@ class VerificationOutcome:
         }
 
 
+@dataclass(frozen=True)
+class _Conclusion:
+    """一次运行的结论内容（还没落到某个工单/轮次上）。"""
+
+    overall: str
+    must_pass: list[dict[str, Any]]
+    regression: list[dict[str, Any]]
+    uncovered: list[str]
+    run_ids: list[str]
+
+
+class RerunViolationError(DomainError):
+    """「仅重跑验证」破坏了不变量。
+
+    错误码是 design §3.1.7 之外的补充，需回填该表。
+    """
+
+    error_code = "RERUN_VIOLATION"
+    http_status = 409
+
+
+@dataclass(frozen=True)
+class RerunResult:
+    """一次重跑的结果。
+
+    三个字段都是**不变量**，不是可选信息：服务端要拿它们核对「同一提交、
+    仓库 HEAD 未变、沙箱无写操作」（design §3.2.4 / AC-14）。
+    """
+
+    #: 实际跑的是哪个提交 —— 必须等于原结论的 commit_sha
+    commit_sha: str
+    #: 跑完之后仓库的 HEAD —— 必须仍等于 commit_sha（没产生新 commit）
+    head_commit: str
+    #: 本次运行有没有写文件（由沙箱写审计日志得出）—— 必须为 False
+    wrote_files: bool
+    #: 重跑产出的运行记录
+    runs: tuple[RecordedRun, ...] = ()
+
+
+@runtime_checkable
+class VerificationRunner(Protocol):
+    """重跑固定用例的执行端。
+
+    实现方（CI 适配器 + 沙箱）必须保证：**在给定提交上重跑**，不产生新 commit、
+    不写代码、不开新轮次。
+    """
+
+    async def rerun_fixed_cases(
+        self,
+        *,
+        repo: str,
+        branch: str,
+        commit_sha: str,
+        cases: tuple[str, ...],
+    ) -> RerunResult: ...
+
+
 class VerificationService:
     """验证服务 —— 产出验证结论对象。"""
 
@@ -124,6 +181,176 @@ class VerificationService:
         """
         ticket = await self._load_ticket(ticket_id)
         bound = await bind_must_pass(self._session, ticket)
+        concluded = self._conclude(bound, runs, ci_available=ci_available)
+
+        await self._session.execute(
+            insert(VerificationResult).values(
+                id=uuid.uuid4(),
+                ticket_id=ticket_id,
+                round_no=round_no,
+                commit_sha=commit_sha,
+                overall=concluded.overall,
+                must_pass=concluded.must_pass,
+                regression=concluded.regression,
+                uncovered=concluded.uncovered,
+                run_ids=concluded.run_ids,
+                source=SOURCE_FORGEPILOT,
+            )
+        )
+
+        await self._events.publish(
+            event_type=VERIFICATION_COMPLETED,
+            aggregate_type="ticket",
+            aggregate_id=ticket_id,
+            payload={
+                "ticket_id": str(ticket_id),
+                "round": round_no,
+                "overall": concluded.overall,
+                "must_pass": concluded.must_pass,
+                "uncovered": concluded.uncovered,
+                "run_ids": concluded.run_ids,
+            },
+        )
+        return VerificationOutcome(
+            ticket_id=ticket_id,
+            round_no=round_no,
+            commit_sha=commit_sha,
+            overall=concluded.overall,
+            must_pass=concluded.must_pass,
+            regression=concluded.regression,
+            uncovered=concluded.uncovered,
+            run_ids=concluded.run_ids,
+        )
+
+    async def rerun(
+        self,
+        *,
+        ticket_id: uuid.UUID,
+        round_no: int,
+        runner: VerificationRunner,
+    ) -> VerificationOutcome:
+        """**仅重跑验证**：在同一提交上重跑固定用例，就地更新那一轮的结论。
+
+        服务端保证（design §3.2.4 / AC-14）：
+
+        - **同一 commit** —— 重跑用的提交就是原结论那一版，不换提交
+        - **不产生新 commit** —— 跑完后仓库 HEAD 仍等于该提交
+        - **不写代码** —— 沙箱写审计日志里没有本次运行的写操作
+        - **不开新 round** —— 不新建轮次行，工单轮次号不变
+        - **不改变工单状态** —— 本接口不在命令集内
+        - **就地更新** —— ``UNIQUE(ticket_id, round_no)`` 仍成立，不新增行
+        """
+        existing = await self._load_verification(ticket_id, round_no)
+        if existing is None:
+            raise RerunViolationError(
+                f"第 {round_no} 轮还没有验证结论，无法重跑",
+                details={"ticket_id": str(ticket_id), "round": round_no},
+            )
+        ticket = await self._load_ticket(ticket_id)
+        round_row = await self._load_round(ticket_id, round_no)
+
+        commit_sha = existing.commit_sha
+        cases = tuple(
+            str(item["case_id"])
+            for item in (existing.must_pass or [])
+            if isinstance(item, dict) and "case_id" in item
+        )
+
+        result = await runner.rerun_fixed_cases(
+            repo=ticket.target_repo or "",
+            branch=round_row.branch or "",
+            commit_sha=commit_sha,
+            cases=cases,
+        )
+
+        self._assert_rerun_invariants(existing=existing, result=result)
+
+        concluded = self._conclude(cases, result.runs, ci_available=True)
+
+        # 就地更新 —— 不新增行，UNIQUE(ticket_id, round_no) 仍成立
+        await self._session.execute(
+            update(VerificationResult)
+            .where(
+                VerificationResult.ticket_id == ticket_id,
+                VerificationResult.round_no == round_no,
+            )
+            .values(
+                overall=concluded.overall,
+                must_pass=concluded.must_pass,
+                regression=concluded.regression,
+                uncovered=concluded.uncovered,
+                run_ids=concluded.run_ids,
+                source=SOURCE_FORGEPILOT,
+            )
+        )
+
+        await self._events.publish(
+            event_type=VERIFICATION_COMPLETED,
+            aggregate_type="ticket",
+            aggregate_id=ticket_id,
+            payload={
+                "ticket_id": str(ticket_id),
+                "round": round_no,
+                "overall": concluded.overall,
+                "must_pass": concluded.must_pass,
+                "uncovered": concluded.uncovered,
+                "run_ids": concluded.run_ids,
+                "rerun": True,
+                "commit_sha": commit_sha,
+            },
+        )
+        return VerificationOutcome(
+            ticket_id=ticket_id,
+            round_no=round_no,
+            commit_sha=commit_sha,
+            overall=concluded.overall,
+            must_pass=concluded.must_pass,
+            regression=concluded.regression,
+            uncovered=concluded.uncovered,
+            run_ids=concluded.run_ids,
+        )
+
+    def _assert_rerun_invariants(
+        self,
+        *,
+        existing: VerificationResult,
+        result: RerunResult,
+    ) -> None:
+        """核对「仅重跑」的三条不变量。"""
+        if result.commit_sha != existing.commit_sha:
+            raise RerunViolationError(
+                "重跑用了别的提交 —— 仅重跑验证必须跑同一个提交",
+                details={"expected": existing.commit_sha, "actual": result.commit_sha},
+            )
+        if result.head_commit != existing.commit_sha:
+            raise RerunViolationError(
+                "重跑之后仓库 HEAD 变了 —— 仅重跑验证不产生新提交",
+                details={"expected": existing.commit_sha, "head": result.head_commit},
+            )
+        if result.wrote_files:
+            raise RerunViolationError(
+                "重跑期间写了文件 —— 仅重跑验证不写代码",
+                details={"commit_sha": existing.commit_sha},
+            )
+
+    def _conclude(
+        self,
+        bound: Sequence[str] | Sequence[Mapping[str, Any]],
+        runs: Sequence[RecordedRun],
+        *,
+        ci_available: bool,
+        bound_cases: Sequence[str] | None = None,
+    ) -> _Conclusion:
+        """由本次运行记录算出结论（三态）。
+
+        ``bound`` 可以是绑定集里的用例 id，也可以是 ``[{case_id, status}]`` 结构 ——
+        重跑时用后者（沿用原结论的绑定集，不重新绑定）。
+        """
+        case_ids = (
+            list(bound_cases)
+            if bound_cases is not None
+            else [str(item) if isinstance(item, str) else str(item["case_id"]) for item in bound]
+        )
 
         recorded: dict[str, str] = {}
         regression: list[dict[str, Any]] = []
@@ -141,7 +368,7 @@ class VerificationService:
 
         must_pass: list[dict[str, Any]] = []
         uncovered: list[str] = []
-        for case_id in bound:
+        for case_id in case_ids:
             status = recorded.get(case_id, CASE_MISSING)
             must_pass.append({"case_id": case_id, "status": status})
             if status == CASE_MISSING:
@@ -153,45 +380,41 @@ class VerificationService:
             regression=regression,
         )
 
-        await self._session.execute(
-            insert(VerificationResult).values(
-                id=uuid.uuid4(),
-                ticket_id=ticket_id,
-                round_no=round_no,
-                commit_sha=commit_sha,
-                overall=overall,
-                must_pass=must_pass,
-                regression=regression,
-                uncovered=uncovered,
-                run_ids=run_ids,
-                source=SOURCE_FORGEPILOT,
-            )
-        )
-
-        outcome = VerificationOutcome(
-            ticket_id=ticket_id,
-            round_no=round_no,
-            commit_sha=commit_sha,
+        return _Conclusion(
             overall=overall,
             must_pass=must_pass,
             regression=regression,
             uncovered=uncovered,
             run_ids=run_ids,
         )
-        await self._events.publish(
-            event_type=VERIFICATION_COMPLETED,
-            aggregate_type="ticket",
-            aggregate_id=ticket_id,
-            payload={
-                "ticket_id": str(ticket_id),
-                "round": round_no,
-                "overall": overall,
-                "must_pass": must_pass,
-                "uncovered": uncovered,
-                "run_ids": run_ids,
-            },
-        )
-        return outcome
+
+    async def _load_verification(
+        self, ticket_id: uuid.UUID, round_no: int
+    ) -> VerificationResult | None:
+        return (
+            await self._session.execute(
+                select(VerificationResult).where(
+                    VerificationResult.ticket_id == ticket_id,
+                    VerificationResult.round_no == round_no,
+                )
+            )
+        ).scalar_one_or_none()
+
+    async def _load_round(self, ticket_id: uuid.UUID, round_no: int) -> TicketRound:
+        row = (
+            await self._session.execute(
+                select(TicketRound).where(
+                    TicketRound.ticket_id == ticket_id,
+                    TicketRound.round_no == round_no,
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            raise RerunViolationError(
+                f"第 {round_no} 轮不存在",
+                details={"ticket_id": str(ticket_id), "round": round_no},
+            )
+        return row
 
     async def _load_ticket(self, ticket_id: uuid.UUID) -> Ticket:
         # 用 scalars() 取实体本身 —— one_or_none() 给的是 Row，属性访问会落到

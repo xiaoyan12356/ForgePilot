@@ -1292,6 +1292,77 @@
         ]
       }
     },
+    "/api/v1/tickets/{ticket_id}/rounds/{round_no}/rerun": {
+      "post": {
+        "description": "仅重跑验证：同一提交上重跑固定用例，就地更新那一轮的结论。",
+        "operationId": "rerun_verification_api_v1_tickets__ticket_id__rounds__round_no__rerun_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Ticket Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "round_no",
+            "required": true,
+            "schema": {
+              "title": "Round No",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rerun Verification Api V1 Tickets  Ticket Id  Rounds  Round No  Rerun Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rerun Verification",
+        "tags": [
+          "rounds"
+        ]
+      }
+    },
     "/api/v1/tickets/{ticket_id}/triage": {
       "get": {
         "description": "初筛结论与缺口清单。",

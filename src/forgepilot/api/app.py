@@ -24,6 +24,7 @@ from forgepilot.api.routes import notifications as notifications_routes
 from forgepilot.api.routes import opinions as opinions_routes
 from forgepilot.api.routes import pr_merge as pr_merge_routes
 from forgepilot.api.routes import prs as prs_routes
+from forgepilot.api.routes import rounds as rounds_routes
 from forgepilot.api.routes import tasks as tasks_routes
 from forgepilot.api.routes import tickets as tickets_routes
 
@@ -43,6 +44,7 @@ def create_app(
     engine: AsyncEngine | None = None,
     session_factory: async_sessionmaker[Any] | None = None,
     idempotency_wait_seconds: float = 5.0,
+    verification_runner: Any | None = None,
 ) -> FastAPI:
     """创建应用。
 
@@ -55,6 +57,8 @@ def create_app(
         session_factory = create_session_factory(engine)
     app.state.session_factory = session_factory
     app.state.engine = engine
+    # 「仅重跑验证」的执行端（跑固定用例的那一端）—— 由宿主注入，接入层不自己连 CI
+    app.state.verification_runner = verification_runner
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -82,6 +86,7 @@ def create_app(
     app.include_router(commands_routes.router, prefix=API_PREFIX)
     app.include_router(prs_routes.router, prefix=API_PREFIX)
     app.include_router(pr_merge_routes.router, prefix=API_PREFIX)
+    app.include_router(rounds_routes.router, prefix=API_PREFIX)
     app.include_router(notifications_routes.router, prefix=API_PREFIX)
     # 健康与指标探针（design §7.2）：/healthz / /readyz / /healthz/deep / /metrics
     # 健康探针不带前缀 —— 探针地址由编排系统直接访问，不经网关
