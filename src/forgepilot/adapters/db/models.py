@@ -115,6 +115,10 @@ class Ticket(TimestampMixin, Base):
     target_branch: Mapped[str | None] = mapped_column(String(256))
     base_commit: Mapped[str | None] = mapped_column(String(64))
 
+    #: 本单绑定的必跑用例集（proposal A9：按模块映射、每单绑定、工单可覆盖）。
+    #: 空列表表示「还没绑定」—— 首次验证时按模块映射写入。
+    must_pass_case_ids: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+
     affected_version: Mapped[str | None] = mapped_column(String(256))
     expected_behavior: Mapped[str | None] = mapped_column(Text)
     reproduce_condition: Mapped[str | None] = mapped_column(Text)
