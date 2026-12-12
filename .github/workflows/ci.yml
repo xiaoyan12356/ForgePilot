@@ -16,10 +16,6 @@ env:
   # 锁文件的解析基准日；改依赖时必须同步更新此值并重新生成锁文件
   LOCK_EXCLUDE_NEWER: "2026-12-10"
   UV_VERSION: "0.12.24"
-  # CI 服务镜像。按 design §5.6「容器镜像固定 digest」的要求，此处应写成
-  # postgres@sha256:<digest>；当前取值是 tag，待能访问 registry 时替换。
-  # 替换命令见 Dockerfile 头部注释。
-  POSTGRES_IMAGE: "postgres:16"
 
 jobs:
   lock:
@@ -50,7 +46,11 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: ${{ env.POSTGRES_IMAGE }}
+        # services.<id>.image 位置取不到 env 上下文（只支持 github/needs/
+        # strategy/matrix/vars/inputs），必须写字面量，否则整个工作流 0 job 失败。
+        # design §5.6 要求固定 digest；当前是 tag，待能访问 registry 时替换为
+        # postgres@sha256:<digest>（替换命令见 Dockerfile 头部注释）。
+        image: postgres:16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -64,6 +64,8 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/forgepilot
+      # psql/libpq 不认 SQLAlchemy 的 +asyncpg 驱动后缀，需要单独的 libpq 连接串
+      PG_DSN: postgresql://postgres:postgres@127.0.0.1:5432/forgepilot
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -83,7 +85,7 @@ jobs:
         run: alembic check
       - name: 表与分区清单
         run: |
-          psql "$DATABASE_URL" -c "\dt public.*" -c "\d+ outbox_events"
+          psql "$PG_DSN" -c "\dt public.*" -c "\d+ outbox_events"
 
   lint:
     name: ruff
@@ -119,7 +121,11 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: ${{ env.POSTGRES_IMAGE }}
+        # services.<id>.image 位置取不到 env 上下文（只支持 github/needs/
+        # strategy/matrix/vars/inputs），必须写字面量，否则整个工作流 0 job 失败。
+        # design §5.6 要求固定 digest；当前是 tag，待能访问 registry 时替换为
+        # postgres@sha256:<digest>（替换命令见 Dockerfile 头部注释）。
+        image: postgres:16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
