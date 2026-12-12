@@ -13,8 +13,11 @@ env:
   PYTHON_VERSION: "3.12"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
   PIP_ROOT_USER_ACTION: "ignore"
-  # 锁文件的解析基准日；改依赖时必须同步更新此值并重新生成锁文件
-  LOCK_EXCLUDE_NEWER: "2026-12-10"
+  # 锁文件的解析基准时刻；改依赖时必须同步更新此值并重新生成锁文件。
+  # **必须写显式 UTC 时刻**：uv 把裸日期（如 2026-12-10）按**本地时区的当天末尾**
+  # 解析，不同机器时区不同就会解析出不同的版本集合（Windows 在 UTC+8 上比 UTC 少
+  # 8 小时，同一天上传的包会被算进或算掉）—— 那正是锁文件漂移检查误报/漏报的来源。
+  LOCK_EXCLUDE_NEWER: "2026-12-10T23:59:59Z"
   UV_VERSION: "0.12.24"
 
 jobs:
