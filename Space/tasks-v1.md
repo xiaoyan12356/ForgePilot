@@ -72,6 +72,8 @@
 | **D-25** | **新增错误码 `RERUN_VIOLATION`（409）** —— 「仅重跑验证」破坏了不变量（换了提交 / 仓库 HEAD 变了 / 写了文件）。design §3.1.7 错误码表原无此项 | Task 26 | design §3.1.7 错误码表 | 错误码表补一行 |
 | **D-26** | **重跑的**执行端**由宿主注入**（`app.state.verification_runner`），接入层不自己去连 CI 平台** —— 「跑固定用例」那一端依赖 CI 适配器与沙箱，是编排层的事；未注入时接口回 503 `DEPENDENCY_UNAVAILABLE` | Task 26 | design §3.2.4 轮次级接口 | 补「执行端由宿主注入」 |
 | **D-27** | **新增错误码 `EVIDENCE_ERROR`（409）与 `EVIDENCE_NOT_FOUND`（404）** —— 证据包物化失败 / 该轮还没有物化证据包。design §3.1.7 错误码表原无此项 | Task 28 | design §3.1.7 错误码表 | 错误码表补两行 |
+| **D-28** | **新增表 `agent_sessions`（M9 的会话）** —— design §3.3 的对话接口要求「新建 / 列表 / 详情 / 发消息」，而 §1.4.5 的**跨会话定位**要求会话历史能跨请求读到；design §4.2 的表清单里没有会话表。消息正文以 JSONB 数组存（v1 的会话就是「一轮对话」）。与 0002 / 0003 / 0007 同性质 | Task 31 | design §4.2 表清单 | 补一张表 |
+| **D-29** | **M9 的「确认后执行」走命令集接口** —— `POST /agent/sessions/{id}/messages` 的 body 带 `confirmation` 时才把命令交给 M2 的命令集执行；不带就只有建议与 `pending_confirmation`，**绝不执行**（R5 / AC-16）。M9 自己不实现任何业务动作，写副作用全部落在 M2 那一侧 | Task 31 | design §1.4.5 对话链路 | 补「确认后由 M9 转交命令集」 |
 
 ## 任务进度表
 
@@ -82,7 +84,7 @@
 > - **更新时机**：每个任务收尾时更新一次；批次收口时更新上方统计行与里程碑表。
 > - **完成日期**填实际完成日（`YYYY-MM-DD`），用于回算批次耗时。
 
-**当前进度：35 / 40 完成 · 3 / 7 里程碑收口**
+**当前进度：36 / 40 完成 · 3 / 7 里程碑收口**
 
 ### 逐任务进度
 
@@ -115,7 +117,7 @@
 | ☑ | 14 | 实现合入闸门的 5 条拒绝校验 | L7 | 已完成 | 2026-12-12 | 5 条拒绝各有独立用例；7 项变异检验全部被捕获 |
 | ☑ | 18 | 实现任务队列与抢占式调度器 | L7 | 已完成 | 2026-12-11 | 抢占同时看租约（D-14） |
 | ☑ | 24 | 实现 Agent Loop 四步与意见消费 | L7 | 已完成 | 2026-12-11 | 消费意见不改意见状态 |
-| ☐ | 31 | 实现 Super Agent 会话协调与意图确认 | L7 | 待开始 | | |
+| ☑ | 31 | 实现 Super Agent 会话协调与意图确认 | L7 | 已完成 | 2026-12-12 | M9 只定位/确认/委派；5 项变异检验全部被捕获 |
 | ☑ | 15 | 实现权限越权矩阵自动化测试 | L8 | 已完成 | 2026-12-12 | 75 组矩阵；逮到两个真实缺陷（D-16 审计未接线 / D-17 离职账号漏判） |
 | ☑ | 19 | 实现执行环境注册、分配与不可用降级 | L8 | 已完成 | 2026-12-11 | 断连不是修复失败 |
 | ☑ | 20 | 实现任务超时熔断与断点续跑 | L8 | 已完成 | 2026-12-11 | 续跑复用同一轮 |
@@ -1711,4 +1713,5 @@ L10 验收收口（3）        T37  T38  T40
 | v1.19 | 2026-12-12 | **Task 30 已实施并勾验**（合入执行与外部合入回读，8 条验收标准全过）：新增 `src/forgepilot/domain/delivery/merge_state.py`（合入子状态机：未开始→合并中→已合入/合并失败，**失败可重试**且不触发「禁止重复合入」）、`domain/delivery/merge.py`（受理 / 执行 / 外部合入回写）、`api/routes/pr_merge.py`（`POST /prs/{id}/merge` 异步受理、`POST /prs/{id}/sync-merge-status`）、`workers/merge_sync.py`（5 分钟轮询回读，**只读不发起**）、`tests/domain/test_merge.py`（13 个用例）。合入**异步受理**：接口只跑闸门 5 条 + 把 `merge_state` 推到「合并中」就返回受理凭据，不等合入跑完；合入失败回执标红（`merge_error` 落库）、**工单不置为已完成**、可重试；外部合入回写 `external_merge = true` 并把工单置为「已完成」（走状态机的事件通道，AC-02 唯一写入口不受影响）；`pr.merged` 事件的 `external` 字段区分内部 / 外部合入。工单详情补 `allowed_commands` 字段 —— 外部合入后自然不再含 `merge`。**8 项变异检验**全部被捕获 | — |
 | v1.20 | 2026-12-12 | **Task 26 已实施并勾验**（仅重跑验证接口，6 条验收标准全过）：新增 `src/forgepilot/api/routes/rounds.py`（`POST /tickets/{id}/rounds/{round}/rerun`）与 `tests/api/test_rerun.py`（9 个用例）。服务端保证（design §3.2.4 / AC-14）：**同一 commit** 重跑固定用例、**不产生新 commit**、**不开新 round**、**不写代码**、**不改变工单状态**、**就地更新**（`UNIQUE(ticket_id, round_no)` 仍成立，不新增行）。三条不变量由服务端核对：重跑用的提交必须是原提交、跑完后仓库 HEAD 仍等于该提交、沙箱写审计日志无写操作；破坏任一条回 409 `RERUN_VIOLATION`。重跑的**执行端**由宿主注入（`app.state.verification_runner`），接入层不自己连 CI 平台。**4 项变异检验**全部被捕获 | — |
 | v1.21 | 2026-12-12 | **Task 28 已实施并勾验**（证据包物化，7 条验收标准全过）：新增 `src/forgepilot/domain/delivery/evidence.py`、`src/forgepilot/api/routes/evidence.py`（`GET /tickets/{id}/rounds/{round}/evidence`）、`tests/domain/test_evidence.py`（9 个用例）。payload 必含 `before_after` / `regression` / `coverage` / `opinions` 四个 key，不可用的写 `{"status":"MISSING","reason":"..."}` 且 reason 取自**系统事实**（这一轮没产物 / 没有验证结论 / 没有覆盖缺口 / 没有意见），不由模型生成（X13）。每条产物必须带 `produced_by_run_id` 且出现在 `provenance.run_ids` 里，否则拒绝入包（X13 的可检测判据）。证据包**不可变**：同一轮再物化拿回同一份（新 round 物化不动旧 round 的 payload，逐字节比对）。产物只存指针（object_key / sha256），前端走对象存储直链。**5 项变异检验**全部被捕获 | — |
+| v1.22 | 2026-12-12 | **Task 31 已实施并勾验**（Super Agent 会话协调与意图确认，9 条验收标准全过）：新增 `src/forgepilot/agent/`（`session.py` 会话管理 / `locator.py` 跨会话工单定位 / `planner.py` 意图与范围确认）、`src/forgepilot/api/routes/agent.py`（`POST /agent/sessions`、`GET /agent/sessions`、`GET /agent/sessions/{id}`、`POST /agent/sessions/{id}/messages`）、迁移 0008（新增 `agent_sessions` 表，D-28）、`tests/agent/test_session.py`（11 个用例）。输出契约含 `reply` / `cards` / `pending_confirmation` / `actions`；**`pending_confirmation` 非空时平台不发起任何命令**（工单状态不变、审计日志零行），人确认后命令才交给 M2 命令集执行（D-29）。跨会话定位命中多个则回问澄清、命中零个则明确说「没有」不编造（EDGE-21）；定位到的工单必须 `can_view`，定位不绕过权限。同一能力经 M9 与页面直达返回同一个 `data` 集合（走的是同一个 `list_tickets`）。模型不可用时降级为只读并**明确告知**。静态门禁：M9 不 import 仓储 / 初筛 / 调度 / 宿主模块（R5）。**5 项变异检验**全部被捕获 | — |
 | v2 | — | 待 proposal B3~B6 拍板后回填：① B3 权限组名落到 Task 6 / T15 ② B4 标注集规模落到 Task 39 ③ B5 TAPD 状态枚举落到 Task 9 / T36 ④ B6 排期落到 §3.4 | — |

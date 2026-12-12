@@ -17,6 +17,7 @@ from forgepilot.adapters.db.session import create_engine, create_session_factory
 from forgepilot.api.errors import register_error_handlers
 from forgepilot.api.middleware.idempotency import IdempotencyMiddleware
 from forgepilot.api.middleware.trace import RequestIdMiddleware
+from forgepilot.api.routes import agent as agent_routes
 from forgepilot.api.routes import authz as authz_routes
 from forgepilot.api.routes import commands as commands_routes
 from forgepilot.api.routes import evidence as evidence_routes
@@ -46,6 +47,7 @@ def create_app(
     session_factory: async_sessionmaker[Any] | None = None,
     idempotency_wait_seconds: float = 5.0,
     verification_runner: Any | None = None,
+    intent_classifier: Any | None = None,
 ) -> FastAPI:
     """创建应用。
 
@@ -60,6 +62,8 @@ def create_app(
     app.state.engine = engine
     # 「仅重跑验证」的执行端（跑固定用例的那一端）—— 由宿主注入，接入层不自己连 CI
     app.state.verification_runner = verification_runner
+    # M9 的意图分类器（模型适配器）—— 未注入时 M9 降级为只读能力
+    app.state.intent_classifier = intent_classifier
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -89,6 +93,7 @@ def create_app(
     app.include_router(pr_merge_routes.router, prefix=API_PREFIX)
     app.include_router(rounds_routes.router, prefix=API_PREFIX)
     app.include_router(evidence_routes.router, prefix=API_PREFIX)
+    app.include_router(agent_routes.router, prefix=API_PREFIX)
     app.include_router(notifications_routes.router, prefix=API_PREFIX)
     # 健康与指标探针（design §7.2）：/healthz / /readyz / /healthz/deep / /metrics
     # 健康探针不带前缀 —— 探针地址由编排系统直接访问，不经网关

@@ -465,6 +465,29 @@ class AuditLog(Base):
     )
 
 
+class AgentSession(TimestampMixin, Base):
+    """M9 的会话（design §3.3 对话接口）。
+
+    design §4.2 的表清单里**没有**会话表 —— 但「跨会话定位」（§1.4.5）要求
+    会话历史能跨请求读��，否则定位只能看见当前这一轮的话。
+    与 0002 补 trace_id、0003 补 processed_events、0007 补 must_pass_case_ids
+    同性质（实现需要才补），记为偏差 D-28。
+
+    消息正文以 JSONB 数组存 —— v1 的会话是「一轮对话」，不需要独立的消息表。
+    """
+
+    __tablename__ = "agent_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    principal_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("principals.id"), nullable=False)
+    #: 建会话时携带的上下文工单 id
+    context_ticket_ids: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    #: 对话消息（``[{id, role, body, created_at}]``）
+    messages: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+
+    __table_args__ = (Index("ix_agent_sessions_principal_created", "principal_id", "created_at"),)
+
+
 class NotificationDelivery(TimestampMixin, Base):
     """通知投递记录（design §4.2.10，M8）。
 
