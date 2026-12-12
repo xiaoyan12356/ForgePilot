@@ -156,6 +156,19 @@ class CommandService:
         """
         await self._ensure_exists(ticket_id)
 
+        # 在职判定（EDGE-17）：离职 / 停用账号对**全部**资源一律无权。
+        # 这一条必须排在最前面 —— 负责人身份判定只比 ID，不看账号状态，
+        # 离职的负责人会绕过能力判定拿到 can_merge 之外的两条命令。
+        if not principal.active:
+            raise ForbiddenNotOwnerError(
+                "账号已离职或被停用",
+                details={
+                    "ticket_id": str(ticket_id),
+                    "action": "can_manage",
+                    "command": command,
+                },
+            )
+
         if command == START_REPAIR:
             decision = await self._capabilities.check(
                 principal=principal,

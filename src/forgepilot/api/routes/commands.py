@@ -18,10 +18,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from forgepilot.adapters.db.session import session_scope
 from forgepilot.api.routes.authz import current_principal
 from forgepilot.api.routes.pagination import envelope
+from forgepilot.common.audit import audit_denied
 from forgepilot.domain.authz.capabilities import PrincipalContext
+from forgepilot.domain.errors import DomainError
 from forgepilot.domain.tickets.commands import CommandRequest, CommandService
 
 router = APIRouter(tags=["commands"])
+
+#: 越权类状态码：这些必须留痕（design §5.5「访问越权资源的尝试必记」）
+DENIED_STATUSES = (401, 403)
 
 
 class CommandBody(BaseModel):
@@ -54,16 +59,45 @@ async def submit_command(
     if "target_status" in extra:
         params["target_status"] = extra["target_status"]
 
-    async with session_scope(request.app.state.session_factory) as session:
-        accepted = await CommandService(session).submit(
-            CommandRequest(
-                ticket_id=ticket_id,
-                command=payload.command,
-                params=params,
-            ),
-            principal,
-        )
+    try:
+        async with session_scope(request.app.state.session_factory) as session:
+            accepted = await CommandService(session).submit(
+                CommandRequest(
+                    ticket_id=ticket_id,
+                    command=payload.command,
+                    params=params,
+                ),
+                principal,
+            )
+    except DomainError as exc:
+        await _record_denied(request, principal, ticket_id, payload.command, exc)
+        raise
     return envelope(accepted.to_payload())
+
+
+async def _record_denied(
+    request: Request,
+    principal: PrincipalContext,
+    ticket_id: uuid.UUID,
+    command: str,
+    exc: DomainError,
+) -> None:
+    """把越权尝试记进 ``audit_logs``（design §5.5）。
+
+    审计写在**独立事务**里：命令失败时它所在的事务已经回滚，审计记录若跟着同一个
+    事务写就会一起被回滚掉 —— 越权尝试反而查不到。
+    """
+    if exc.http_status not in DENIED_STATUSES:
+        return
+    async with session_scope(request.app.state.session_factory) as session:
+        await audit_denied(
+            session,
+            action=f"ticket.command.{command}",
+            resource_type="ticket",
+            resource_id=str(ticket_id),
+            principal_id=principal.id,
+            reason=f"{exc.error_code}: {exc.message}",
+        )
 
 
 __all__ = ["CommandBody", "router"]
