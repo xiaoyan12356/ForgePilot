@@ -1,0 +1,78 @@
+name: 初筛标注集评测
+
+# 评测**需要真实模型调用**（proposal AC-09 验收标准 5），因此：
+#
+# - 只在**手工触发**（workflow_dispatch）时跑 —— 常规 CI（push / pull_request）
+#   完全不碰它，模型服务抖动不会让每次提交都变红
+# - **失败不阻断常规 CI** —— 它是独立 workflow，不与常规 CI 共享 job 依赖
+# - 结果以 artifact 形式留档（报告 JSON），便于事后比对指标趋势
+on:
+  workflow_dispatch:
+    inputs:
+      labels:
+        description: "标注集路径（仓库内相对路径）"
+        required: false
+        default: "eval/triage/labels.jsonl"
+      model_name:
+        description: "模型名称"
+        required: false
+        default: "gpt-4o-mini"
+
+concurrency:
+  group: triage-eval-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_ROOT_USER_ACTION: "ignore"
+
+jobs:
+  eval:
+    name: 跑初筛评测并出报告
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: forgepilot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d forgepilot"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/forgepilot
+      FORGEPILOT_MODEL_BASE_URL: ${{ secrets.FORGEPILOT_MODEL_BASE_URL }}
+      FORGEPILOT_MODEL_API_KEY: ${{ secrets.FORGEPILOT_MODEL_API_KEY }}
+      FORGEPILOT_MODEL_PROVIDER: ${{ vars.FORGEPILOT_MODEL_PROVIDER || 'openai-compatible' }}
+      FORGEPILOT_MODEL_NAME: ${{ inputs.model_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency: requirements.lock
+      - run: pip install --require-hashes -r requirements.lock
+      - run: pip install --no-deps -e .
+      - name: 数据库可达性闸门
+        run: python scripts/check_db.py
+      - name: 执行迁移
+        run: alembic upgrade head
+      - name: 跑评测
+        run: |
+          python scripts/eval/triage_eval.py \
+            --labels "${{ inputs.labels }}" \
+            --out eval/triage/report.json
+      - name: 上传报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: triage-eval-report
+          path: eval/triage/report.json
+          if-no-files-found: warn
