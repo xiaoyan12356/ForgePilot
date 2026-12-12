@@ -480,10 +480,15 @@ class AgentSession(TimestampMixin, Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     principal_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("principals.id"), nullable=False)
-    #: 建会话时携带的上下文工单 id
-    context_ticket_ids: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    #: 建会话时携带的上下文工单 id。``server_default`` 与迁移 0008 一致 ——
+    #: ``alembic check`` 会比对两边的默认值。
+    context_ticket_ids: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
+    )
     #: 对话消息（``[{id, role, body, created_at}]``）
-    messages: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    messages: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
+    )
 
     __table_args__ = (Index("ix_agent_sessions_principal_created", "principal_id", "created_at"),)
 
