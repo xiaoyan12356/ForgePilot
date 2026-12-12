@@ -75,7 +75,7 @@
 > - **更新时机**：每个任务收尾时更新一次；批次收口时更新上方统计行与里程碑表。
 > - **完成日期**填实际完成日（`YYYY-MM-DD`），用于回算批次耗时。
 
-**当前进度：32 / 40 完成 · 2 / 7 里程碑收口**
+**当前进度：32 / 40 完成 · 3 / 7 里程碑收口**
 
 ### 逐任务进度
 
@@ -126,7 +126,7 @@
 
 | ☐ | 里程碑 | 批次 | 收口判据 |
 |---|---|---|---|
-| ☐ | **M1 骨架与数据就位** | L0~L1 | 依赖锁定、迁移幂等、索引与分区齐全，CI 基础门禁全绿 |
+| ☑ | **M1 骨架与数据就位** | L0~L1 | 依赖锁定、迁移幂等、索引与分区齐全，CI 基础门禁全绿 |
 | ☑ | **M2 领域内核齐备** | L2 | 适配器可注入故障、状态机唯一写入口成立、幂等与鉴权可用、意见与产物可存可查 |
 | ☑ | **M3 数据进得来、模型调得动** | L3~L4 | TAPD 同步产出投影、初筛能出四要素结论、插件容器启动 |
 | ☐ | **M4 同步→初筛→可开工闭环** | L5~L6 | 事件投递 P95 < 10s、只读接口 P95 < 800ms、命令集 5 条命令可执行、页面直达可用 |
@@ -1700,4 +1700,5 @@ L10 验收收口（3）        T37  T38  T40
 | v1.15 | 2026-12-12 | **Task 35 已实施并勾验**（CI 门禁与红线巡检，7 条验收标准全过）：新增 `scripts/ci/`（`check_redlines.py` / `check_state_writes.py` + `.sh` / `check_contract.py` / `check_transitions.py` / `gatelib.py`）、`.github/workflows/gates.yml`（红线、契约、门禁自测、密钥扫描四个 job）、`docs/openapi-baseline.json`（16 条路径的契约基线）、`tests/ci/test_gates.py`（48 个用例，门禁脚本自测覆盖率 **95.8%**，含「检出违规样例」的正向用例）。红线巡检覆盖 5 条：CI pipeline 定义 / 训练脚本与权重文件与训练框架依赖 / 自建角色表 / 后台自动调 merge / 插件 import 领域层。转换表覆盖检查要求 6 条合法转换各挂 AC·EDGE 编号且编号在 proposal 里真实存在。AC-02 静态扫描确认**真实仓库里写状态的位置数 = 1**（`state_machine.py`），INSERT 与只改 `triage_state` 的更新不误报。顺带修好 `migrations/versions/0005` 的 ruff format（CI 的 lint job 会红） | — |
 | v1.16 | 2026-12-12 | **Task 25 已实施并勾验**（验证服务与验证结论对象，8 条验收标准全过）：新增 `src/forgepilot/orchestration/verify/`（`service.py` / `must_pass.py`）与 `tests/orchestration/test_verify.py`（18 个用例）；迁移 0007 给 `tickets` 补 `must_pass_case_ids` 列（D-18）。三态结论：`PASS` / `FAIL` / `UNVERIFIABLE`（CI 不可用时降级为 `UNVERIFIABLE`，**既不等于 PASS 也不等于 FAIL**）；`source = forgepilot`（由平台自己记录的本次运行结果算出，不读 CI 平台的最终状态）；`run_ids` 可回溯到具体一次运行；结论以 `verification.completed` 事件发出；`must_pass` 按模块映射、**每单绑定**（工单可覆盖，绑定后不随模块映射变化）。**7 项变异检验**全部被捕获 | — |
 | v1.17 | 2026-12-12 | **Task 29 已实施并勾验**（PR 产出与回读，7 条验收标准全过）：新增 `src/forgepilot/domain/delivery/pr.py`（PR 落库、round↔PR 1:N、平台侧状态回读、PR 导领数据包）、`src/forgepilot/api/routes/prs.py`（`GET /prs/{pr_id}/review`）、`tests/domain/test_pr.py`（15 个用例）。命名一律带 ticket 号（分支固定 `forgepilot/<ticket_no>`，commit message 与 PR 标题含 ticket 号）；推送成功才建 PR，Git 不可用时失败停在「推分支」且不落 PR 记录；平台侧直接合入可回读到 `merged` + 合入人；**交付物口径统一为「当前未合入 PR」**，合入闸门同步改用同一口径（D-20），历史 PR 归档保留但不参与合入决策。契约基线同步更新（新增 1 条路径）。**7 项变异检验**全部被捕获 | — |
+| v1.18 | 2026-12-12 | **推送后 CI 首次真跑，M1 里程碑收口**。此前 18 次运行全是 0 job（`services.image` 用了 `env` 上下文，GitHub 在该位置不支持 `env`），流水线从未真正执行过任何一步。修复后 CI 8 个 job 与门禁 4 个 job 全部转绿。过程中查出并修好三处**此前从未暴露**的真实缺陷：① `alembic check` 检出 `tickets.must_pass_case_ids` 的 server_default 漂移（迁移写了 `'[]'::jsonb`、模型只有 Python 侧 default）——模型补齐，不改已发布的迁移历史；② 前端 `vite.config.ts` 用了 `process.env` 却没装 `@types/node`，tsc 报 TS2580 —— 补 devDependency；③ **锁文件漂移检查的真正根因是时区** —— uv 把裸日期（`2026-12-10`）按**本地时区的当天末尾**解析，Windows（UTC+8）比 UTC 早 8 小时，`boto3 1.44.23` 恰在 `2026-12-10T20:18Z` 上传，两端解析结果因此不同；改用显式 UTC 时刻 `2026-12-10T23:59:59Z`，并在 Linux 容器与 Windows 本机分别逐字复刻 CI 的 lock job 验证 | — |
 | v2 | — | 待 proposal B3~B6 拍板后回填：① B3 权限组名落到 Task 6 / T15 ② B4 标注集规模落到 Task 39 ③ B5 TAPD 状态枚举落到 Task 9 / T36 ④ B6 排期落到 §3.4 | — |
