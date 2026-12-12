@@ -1292,6 +1292,77 @@
         ]
       }
     },
+    "/api/v1/tickets/{ticket_id}/rounds/{round_no}/evidence": {
+      "get": {
+        "description": "读一轮的证据包。\n\n证据包**不存在**时 404；**存在但有缺失的 section** 时照常返回 ——\n缺失的 section 带 ``MISSING`` 标记，只是不计入「内容齐全」。",
+        "operationId": "read_evidence_api_v1_tickets__ticket_id__rounds__round_no__evidence_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Ticket Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "round_no",
+            "required": true,
+            "schema": {
+              "title": "Round No",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Evidence Api V1 Tickets  Ticket Id  Rounds  Round No  Evidence Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Evidence",
+        "tags": [
+          "evidence"
+        ]
+      }
+    },
     "/api/v1/tickets/{ticket_id}/rounds/{round_no}/rerun": {
       "post": {
         "description": "仅重跑验证：同一提交上重跑固定用例，就地更新那一轮的结论。",
