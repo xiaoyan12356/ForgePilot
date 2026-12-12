@@ -20,6 +20,8 @@ from tests.fixtures.db import run_migrations
 # design §4.2 的 14 张业务表 + Alembic 版本表
 # processed_events 是 Task 11 补的消费端去重表 —— design §4.2 未列，
 # 与 0002 补 trace_id 列同性质（实现需要才补）
+# reconcile_runs / reconcile_conflicts 是 Task 36 补的对账结果表 ——
+# AC-10 要求「每日对账出具日报」且日报可经接口查询，必须有地方落库
 EXPECTED_TABLES = {
     "alembic_version",
     "audit_logs",
@@ -33,6 +35,8 @@ EXPECTED_TABLES = {
     "principals",
     "processed_events",
     "prs",
+    "reconcile_conflicts",
+    "reconcile_runs",
     "tasks",
     "ticket_rounds",
     "tickets",

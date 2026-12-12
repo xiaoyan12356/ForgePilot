@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, create_async_engine
 
 from forgepilot.adapters.db.models import OutboxEvent, Principal, Ticket, TicketRound
@@ -337,6 +337,12 @@ async def test_status_and_events_are_written_atomically(
                 await conn.execute(select(TicketRound.id).where(TicketRound.ticket_id == ticket_id))
             ).all()
             assert rounds == [], "事件写入失败后轮次必须一并回滚"
+
+            # 本用例跨事务提交过工单，必须自己清理 ——
+            # 否则残留的工单会污染任何扫描全表的用例（如 Task 36 的对账作业）
+            await conn.execute(delete(Ticket).where(Ticket.id == ticket_id))
+            await conn.execute(delete(Principal).where(Principal.id == principal_id))
+            await conn.commit()
     finally:
         await engine.dispose()
 

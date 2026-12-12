@@ -7,7 +7,7 @@ import uuid
 from typing import Any
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from forgepilot.adapters.db.models import OutboxEvent, Principal, Ticket
@@ -460,6 +460,12 @@ async def test_rollback_leaves_status_unchanged(migrated_database: str) -> None:
             await conn.execute(select(Ticket.version).where(Ticket.id == ticket_id))
         ).one()
         assert version_after.version == 1, "回滚后版本不得自增"
+
+        # 本用例跨事务提交过工单，因此必须自己清理 ——
+        # 否则残留的工单会污染任何扫描全表的用例（如 Task 36 的对账作业）
+        await conn.execute(delete(Ticket).where(Ticket.id == ticket_id))
+        await conn.execute(delete(Principal).where(Principal.id == owner_id))
+        await conn.commit()
 
     await engine.dispose()
 

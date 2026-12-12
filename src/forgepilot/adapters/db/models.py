@@ -12,18 +12,20 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Identity,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -493,4 +495,98 @@ class ExperienceEntry(TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint(_in("state", ("pending_adopt", "adopted", "rejected")), name="state"),
         Index("ix_experience_entries_state_scope", "state", "scope"),
+    )
+
+
+# --------------------------------------------------------------------------
+# TAPD 状态对账（proposal AC-10 / design §7.4「状态对账」门禁）
+# --------------------------------------------------------------------------
+#: 对账作业的触发方式：定时（每日）或手动。
+RECONCILE_TRIGGER_SCHEDULED = "scheduled"
+RECONCILE_TRIGGER_MANUAL = "manual"
+RECONCILE_TRIGGERS = (RECONCILE_TRIGGER_SCHEDULED, RECONCILE_TRIGGER_MANUAL)
+
+#: 对账作业的状态。
+RECONCILE_STATUS_RUNNING = "running"
+RECONCILE_STATUS_SUCCEEDED = "succeeded"
+RECONCILE_STATUS_FAILED = "failed"
+RECONCILE_STATUS_DEGRADED = "degraded"
+RECONCILE_STATUSES = (
+    RECONCILE_STATUS_RUNNING,
+    RECONCILE_STATUS_SUCCEEDED,
+    RECONCILE_STATUS_FAILED,
+    RECONCILE_STATUS_DEGRADED,
+)
+
+
+class ReconcileRun(TimestampMixin, Base):
+    """一次 TAPD 状态对账作业 —— 「每日对账任务状态」的载体。
+
+    ``run_date`` 上有唯一索引：同一天只留一份对账结果（手动触发覆盖当天的
+    定时结果），日报因此永远只有一份，不会随重复触发堆出多行。
+    """
+
+    __tablename__ = "reconcile_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    #: 对账日（UTC 日期）
+    run_date: Mapped[date] = mapped_column(Date, nullable=False)
+    #: ``scheduled``（每日定时）/ ``manual``（手动触发）
+    trigger: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: 作业状态（见 :data:`RECONCILE_STATUSES`）
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: 参与比对的工单数（**不含**冲突项 —— 冲突项不计入一致率分母）
+    total: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    #: 一致的工单数
+    consistent: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    #: 冲突项数
+    conflicts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    #: 一致率（0~1）。分母为 0 时为 NULL ——「无样本」与「0% 一致」不是一回事。
+    consistency_rate: Mapped[float | None] = mapped_column(Numeric(6, 5))
+    #: 本次回写到 TAPD 的工单数
+    written_back: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    #: 失败项数
+    failures: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    #: 附加信息（失败原因摘要、降级原因）
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        CheckConstraint(_in("trigger", RECONCILE_TRIGGERS), name="reconcile_runs_trigger"),
+        CheckConstraint(_in("status", RECONCILE_STATUSES), name="reconcile_runs_status"),
+        # 同一天只留一次对账结果 —— 用唯一**索引**而不是唯一约束：
+        # 索引能覆盖「按日期取最近一次」这个查询，约束不能
+        Index("uq_reconcile_runs_run_date", "run_date", unique=True),
+        Index("ix_reconcile_runs_run_date_created", "run_date", "created_at"),
+    )
+
+
+class ReconcileConflict(TimestampMixin, Base):
+    """一条对账冲突。
+
+    冲突项**独立告警**（proposal AC-10）且**不计入一致率分母** —— 因此
+    明细必须单独留痕：日报要给出冲突数与冲突明细。
+    """
+
+    __tablename__ = "reconcile_conflicts"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    #: 所属的对账作业（**不建外键**：run 只保留最近若干次，历史明细仍要可查）
+    run_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    ticket_no: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: 本地当前状态
+    local_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: TAPD 侧原始状态
+    tapd_status: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: 冲突类别（见 domain 层的冲突种类常量）
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: 冲突原因（人可读）
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    #: 是否已产生告警 —— AC-10 要求冲突项 100% 告警，这个标记是「100%」的可核对凭据
+    alerted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    __table_args__ = (
+        Index("ix_reconcile_conflicts_run_id", "run_id"),
+        Index("ix_reconcile_conflicts_ticket_no", "ticket_no"),
     )

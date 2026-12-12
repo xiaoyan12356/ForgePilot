@@ -74,6 +74,25 @@ OUTBOX_DISPATCH_LATENCY = Histogram(
     buckets=(0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60),
 )
 
+# --- 对账层（proposal AC-10）------------------------------------------------
+RECONCILE_RUNS = Counter(
+    "forgepilot_reconcile_runs_total",
+    "TAPD 状态对账作业总数",
+    ("trigger", "status"),
+)
+
+RECONCILE_CONFLICTS = Counter(
+    "forgepilot_reconcile_conflicts_total",
+    "TAPD 状态对账冲突总数（按冲突类别）",
+    ("kind",),
+)
+
+RECONCILE_CONSISTENCY = Gauge(
+    "forgepilot_reconcile_consistency_rate",
+    "最近一次对账的一致率（0~1）",
+    ("trigger",),
+)
+
 
 def observe_outbox_dispatch(event_type: str, outcome: str) -> None:
     with contextlib.suppress(Exception):
@@ -83,6 +102,26 @@ def observe_outbox_dispatch(event_type: str, outcome: str) -> None:
 def observe_outbox_dispatch_latency(event_type: str, latency_seconds: float) -> None:
     with contextlib.suppress(Exception):
         OUTBOX_DISPATCH_LATENCY.labels(event_type=event_type).observe(latency_seconds)
+
+
+def observe_reconcile_run(trigger: str, status: str) -> None:
+    """记一次对账作业的结果。"""
+    with contextlib.suppress(Exception):
+        RECONCILE_RUNS.labels(trigger=trigger, status=status).inc()
+
+
+def observe_reconcile_conflict(kind: str) -> None:
+    """记一条对账冲突。"""
+    with contextlib.suppress(Exception):
+        RECONCILE_CONFLICTS.labels(kind=kind).inc()
+
+
+def observe_reconcile_consistency(trigger: str, rate: float | None) -> None:
+    """记最近一次对账的一致率。"""
+    if rate is None:
+        return
+    with contextlib.suppress(Exception):
+        RECONCILE_CONSISTENCY.labels(trigger=trigger).set(rate)
 
 
 def observe_step(ticket_no: str, round_no: int, step: str, duration_seconds: float) -> None:
