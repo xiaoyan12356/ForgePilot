@@ -28,14 +28,14 @@ jobs:
           version: ${{ env.UV_VERSION }}
       - name: 重新解析 runtime 锁文件并比对
         run: |
-          uv pip compile pyproject.toml --generate-hashes \
+          uv pip compile pyproject.toml --generate-hashes --universal \
             --exclude-newer "$LOCK_EXCLUDE_NEWER" \
             --index-url https://pypi.org/simple --python-version 3.12 \
             -o /tmp/requirements.lock
           diff -u <(grep -vE '^\s*#' requirements.lock) <(grep -vE '^\s*#' /tmp/requirements.lock)
       - name: 重新解析 dev 锁文件并比对
         run: |
-          uv pip compile pyproject.toml --extra dev --generate-hashes \
+          uv pip compile pyproject.toml --extra dev --generate-hashes --universal \
             --exclude-newer "$LOCK_EXCLUDE_NEWER" \
             --index-url https://pypi.org/simple --python-version 3.12 \
             -o /tmp/requirements-dev.lock

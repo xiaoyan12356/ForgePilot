@@ -30,6 +30,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -117,7 +118,10 @@ class Ticket(TimestampMixin, Base):
 
     #: 本单绑定的必跑用例集（proposal A9：按模块映射、每单绑定、工单可覆盖）。
     #: 空列表表示「还没绑定」—— 首次验证时按模块映射写入。
-    must_pass_case_ids: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    #: ``server_default`` 与迁移 0007 一致 —— ``alembic check`` 会比对两边的默认值。
+    must_pass_case_ids: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
+    )
 
     affected_version: Mapped[str | None] = mapped_column(String(256))
     expected_behavior: Mapped[str | None] = mapped_column(Text)
