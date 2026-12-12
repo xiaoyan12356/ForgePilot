@@ -21,6 +21,7 @@ from forgepilot.api.routes import agent as agent_routes
 from forgepilot.api.routes import authz as authz_routes
 from forgepilot.api.routes import commands as commands_routes
 from forgepilot.api.routes import evidence as evidence_routes
+from forgepilot.api.routes import experience as experience_routes
 from forgepilot.api.routes import health as health_routes
 from forgepilot.api.routes import notifications as notifications_routes
 from forgepilot.api.routes import opinions as opinions_routes
@@ -94,6 +95,7 @@ def create_app(
     app.include_router(rounds_routes.router, prefix=API_PREFIX)
     app.include_router(evidence_routes.router, prefix=API_PREFIX)
     app.include_router(agent_routes.router, prefix=API_PREFIX)
+    app.include_router(experience_routes.router, prefix=API_PREFIX)
     app.include_router(notifications_routes.router, prefix=API_PREFIX)
     # 健康与指标探针（design §7.2）：/healthz / /readyz / /healthz/deep / /metrics
     # 健康探针不带前缀 —— 探针地址由编排系统直接访问，不经网关

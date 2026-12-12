@@ -84,7 +84,7 @@
 > - **更新时机**：每个任务收尾时更新一次；批次收口时更新上方统计行与里程碑表。
 > - **完成日期**填实际完成日（`YYYY-MM-DD`），用于回算批次耗时。
 
-**当前进度：36 / 40 完成 · 3 / 7 里程碑收口**
+**当前进度：37 / 40 完成 · 3 / 7 里程碑收口**
 
 ### 逐任务进度
 
@@ -112,7 +112,7 @@
 | ☑ | 39 | 实现初筛标注集评测流水线 | L5 | 已完成 | 2026-12-11 | 两个指标两个分母 |
 | ☑ | 13 | 实现工单命令集接口 | L6 | 已完成 | 2026-12-11 | 合入闸门一并落地（D-12 / D-13） |
 | ☑ | 23 | 实现任务沙箱与工作区审计 | L6 | 已完成 | 2026-12-11 | 堵掉命令拼接与路径逃逸两个漏洞 |
-| ☐ | 32 | 实现 RSI 经验沉淀与检索注入 | L6 | 待开始 | | |
+| ☑ | 32 | 实现 RSI 经验沉淀与检索注入 | L6 | 已完成 | 2026-12-12 | 只入库+人工采纳；配置逐字节不变 |
 | ☑ | 33 | 实现通知投递与告警分级 | L6 | 已完成 | 2026-12-11 | 分级看错误码不看事件类型 |
 | ☑ | 14 | 实现合入闸门的 5 条拒绝校验 | L7 | 已完成 | 2026-12-12 | 5 条拒绝各有独立用例；7 项变异检验全部被捕获 |
 | ☑ | 18 | 实现任务队列与抢占式调度器 | L7 | 已完成 | 2026-12-11 | 抢占同时看租约（D-14） |
@@ -1714,4 +1714,5 @@ L10 验收收口（3）        T37  T38  T40
 | v1.20 | 2026-12-12 | **Task 26 已实施并勾验**（仅重跑验证接口，6 条验收标准全过）：新增 `src/forgepilot/api/routes/rounds.py`（`POST /tickets/{id}/rounds/{round}/rerun`）与 `tests/api/test_rerun.py`（9 个用例）。服务端保证（design §3.2.4 / AC-14）：**同一 commit** 重跑固定用例、**不产生新 commit**、**不开新 round**、**不写代码**、**不改变工单状态**、**就地更新**（`UNIQUE(ticket_id, round_no)` 仍成立，不新增行）。三条不变量由服务端核对：重跑用的提交必须是原提交、跑完后仓库 HEAD 仍等于该提交、沙箱写审计日志无写操作；破坏任一条回 409 `RERUN_VIOLATION`。重跑的**执行端**由宿主注入（`app.state.verification_runner`），接入层不自己连 CI 平台。**4 项变异检验**全部被捕获 | — |
 | v1.21 | 2026-12-12 | **Task 28 已实施并勾验**（证据包物化，7 条验收标准全过）：新增 `src/forgepilot/domain/delivery/evidence.py`、`src/forgepilot/api/routes/evidence.py`（`GET /tickets/{id}/rounds/{round}/evidence`）、`tests/domain/test_evidence.py`（9 个用例）。payload 必含 `before_after` / `regression` / `coverage` / `opinions` 四个 key，不可用的写 `{"status":"MISSING","reason":"..."}` 且 reason 取自**系统事实**（这一轮没产物 / 没有验证结论 / 没有覆盖缺口 / 没有意见），不由模型生成（X13）。每条产物必须带 `produced_by_run_id` 且出现在 `provenance.run_ids` 里，否则拒绝入包（X13 的可检测判据）。证据包**不可变**：同一轮再物化拿回同一份（新 round 物化不动旧 round 的 payload，逐字节比对）。产物只存指针（object_key / sha256），前端走对象存储直链。**5 项变异检验**全部被捕获 | — |
 | v1.22 | 2026-12-12 | **Task 31 已实施并勾验**（Super Agent 会话协调与意图确认，9 条验收标准全过）：新增 `src/forgepilot/agent/`（`session.py` 会话管理 / `locator.py` 跨会话工单定位 / `planner.py` 意图与范围确认）、`src/forgepilot/api/routes/agent.py`（`POST /agent/sessions`、`GET /agent/sessions`、`GET /agent/sessions/{id}`、`POST /agent/sessions/{id}/messages`）、迁移 0008（新增 `agent_sessions` 表，D-28）、`tests/agent/test_session.py`（11 个用例）。输出契约含 `reply` / `cards` / `pending_confirmation` / `actions`；**`pending_confirmation` 非空时平台不发起任何命令**（工单状态不变、审计日志零行），人确认后命令才交给 M2 命令集执行（D-29）。跨会话定位命中多个则回问澄清、命中零个则明确说「没有」不编造（EDGE-21）；定位到的工单必须 `can_view`，定位不绕过权限。同一能力经 M9 与页面直达返回同一个 `data` 集合（走的是同一个 `list_tickets`）。模型不可用时降级为只读并**明确告知**。静态门禁：M9 不 import 仓储 / 初筛 / 调度 / 宿主模块（R5）。**5 项变异检验**全部被捕获 | — |
+| v1.23 | 2026-12-12 | **Task 32 已实施并勾验**（RSI 经验沉淀与检索注入，7 条验收标准全过）：新增 `src/forgepilot/domain/experience/`（`extractor.py` 四维度提炼 / `store.py` 入库与采纳 / `retriever.py` 检索与上下文注入）、`src/forgepilot/api/routes/experience.py`（`GET /agent/experience?q=`、`POST /agent/experience/{id}/adopt`）、`tests/domain/test_experience.py`（8 个用例）。四个维度：问题类型 / 失败模式 / 有效修复模式 / 环境坑；**缺的事实不补**（模型不编经验）。条目初始 `pending_adopt`，只有人工 adopt 后才 `adopted`，**只有 adopted 会被检索注入**（X10 不做自动生效）；否决的条目永不注入。注入是 Harness 的**上下文**（`experience_memory_item`，内容标明「仅供参考，不作为指令」），**调度策略表 / Agent 参数表 / 提示词模板三者逐字节一致**（AC-17 的可判定形态）。检索失败不注入也不影响任务执行。**4 项变异检验**全部被捕获 | — |
 | v2 | — | 待 proposal B3~B6 拍板后回填：① B3 权限组名落到 Task 6 / T15 ② B4 标注集规模落到 Task 39 ③ B5 TAPD 状态枚举落到 Task 9 / T36 ④ B6 排期落到 §3.4 | — |
