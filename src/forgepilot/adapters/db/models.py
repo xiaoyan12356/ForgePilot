@@ -458,7 +458,15 @@ class AuditLog(Base):
 
 
 class NotificationDelivery(TimestampMixin, Base):
-    """通知投递记录（design §4.2.10，M8）。"""
+    """通知投递记录（design §4.2.10，M8）。
+
+    这张表记的是**投递台账**：某个事件经某个通道投给某个收件人的结果。
+    唯一约束 ``(event_id, channel, recipient)`` 是投递幂等的依据 ——
+    同一事件不会经同一通道给同一收件人投递两次。
+
+    站内消息**本体**在 :class:`Notification` 表；两者分开是因为「消息已生成」
+    与「消息已投到某个通道」是两件事，失败重投时只重投后者。
+    """
 
     __tablename__ = "notification_deliveries"
 
@@ -474,6 +482,54 @@ class NotificationDelivery(TimestampMixin, Base):
             "event_id", "channel", "recipient", name="uq_notification_deliveries_event_channel"
         ),
         Index("ix_notification_deliveries_state", "state"),
+    )
+
+
+class Notification(TimestampMixin, Base):
+    """站内消息（M8，design §3.3 的 ``GET /notifications``）。
+
+    **只放用户可见的文案** —— 正文在写入前已按 design §8.5 脱敏，
+    不含仓库名 / 分支名 / 内部服务名。内部诊断信息（错误码、trace_id、
+    告警级别）放在 ``meta`` 里，接口层只对有权限的人返回。
+
+    与 :class:`NotificationDelivery` 的分工：这张表是**消息本体**
+    （一条消息一行），那张表是**投递台账**（一个事件 × 一个通道 × 一个收件人一行）。
+    """
+
+    __tablename__ = "notifications"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    #: 来源事件（幂等的锚点）
+    event_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    #: 事件类型
+    event_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    #: 收件人
+    principal_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    #: 关联工单
+    ticket_id: Mapped[uuid.UUID | None] = mapped_column()
+    ticket_no: Mapped[str | None] = mapped_column(String(64))
+    #: 标题（用户可见）
+    title: Mapped[str] = mapped_column(String(256), nullable=False)
+    #: 正文（用户可见，已脱敏）
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    #: 告警级别（P0~P3）
+    level: Mapped[str] = mapped_column(String(8), default="P3", nullable=False)
+    #: 错误码
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    #: 全链路追踪 ID
+    trace_id: Mapped[str | None] = mapped_column(String(64))
+    #: 建议动作链接
+    action_url: Mapped[str | None] = mapped_column(String(512))
+    #: 是否已读
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: 附加信息（未读数、缺失项清单等）
+    meta: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+
+    __table_args__ = (
+        # 同一事件对同一收件人只生成一条站内消息
+        UniqueConstraint("event_id", "principal_id", name="uq_notifications_event_id_principal_id"),
+        Index("ix_notifications_principal_read", "principal_id", "read_at"),
+        Index("ix_notifications_principal_created", "principal_id", "created_at"),
     )
 
 

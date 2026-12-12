@@ -22,6 +22,9 @@ from tests.fixtures.db import run_migrations
 # 与 0002 补 trace_id 列同性质（实现需要才补）
 # reconcile_runs / reconcile_conflicts 是 Task 36 补的对账结果表 ——
 # AC-10 要求「每日对账出具日报」且日报可经接口查询，必须有地方落库
+# notifications 是 Task 33 补的站内消息表 —— design §4.2 只列了
+# notification_deliveries（投递台账），而「GET /notifications 返回列表与未读数」
+# 需要消息本体与已读标记，撑不起那个接口
 EXPECTED_TABLES = {
     "alembic_version",
     "audit_logs",
@@ -30,6 +33,7 @@ EXPECTED_TABLES = {
     "experience_entries",
     "idempotency_keys",
     "notification_deliveries",
+    "notifications",
     "opinions",
     "outbox_events",
     "principals",

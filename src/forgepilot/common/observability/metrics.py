@@ -93,6 +93,25 @@ RECONCILE_CONSISTENCY = Gauge(
     ("trigger",),
 )
 
+# --- 通知层（design §7.3 告警分级）-------------------------------------------
+NOTIFICATION_PRODUCED = Counter(
+    "forgepilot_notifications_produced_total",
+    "站内消息生成总数（按事件类型与告警级别）",
+    ("event_type", "level"),
+)
+
+NOTIFICATION_DELIVERY = Counter(
+    "forgepilot_notification_delivery_total",
+    "通知投递总数（按事件类型与结果）",
+    ("event_type", "outcome"),
+)
+
+NOTIFICATION_ALERTS = Counter(
+    "forgepilot_notification_alerts_total",
+    "告警总数（按级别）",
+    ("level",),
+)
+
 
 def observe_outbox_dispatch(event_type: str, outcome: str) -> None:
     with contextlib.suppress(Exception):
@@ -135,6 +154,24 @@ def observe_step(ticket_no: str, round_no: int, step: str, duration_seconds: flo
 def observe_task(status: str) -> None:
     with contextlib.suppress(Exception):
         TASK_TOTAL.labels(status=status).inc()
+
+
+def observe_notification_produced(event_type: str, level: str) -> None:
+    """记一条站内消息的生成。"""
+    with contextlib.suppress(Exception):
+        NOTIFICATION_PRODUCED.labels(event_type=event_type, level=level).inc()
+
+
+def observe_notification_delivery(event_type: str, outcome: str) -> None:
+    """记一次通知投递的结果。"""
+    with contextlib.suppress(Exception):
+        NOTIFICATION_DELIVERY.labels(event_type=event_type, outcome=outcome).inc()
+
+
+def observe_notification_alert(level: str) -> None:
+    """记一次告警。"""
+    with contextlib.suppress(Exception):
+        NOTIFICATION_ALERTS.labels(level=level).inc()
 
 
 def render_prometheus(registry: CollectorRegistry | None = None) -> str:
