@@ -1,18 +1,20 @@
-/** 登录页。
-
-后端的 SSO 回调（`POST /auth/sso/callback`）尚未落地，这里先用**账号选择**占位：
-选中即写入一个本地令牌，再调 `/me` 拿主体与能力。换成真实 SSO 时只需替换
-`signIn` 的取令牌方式。
+/**
+ * 登录页。
+ *
+ * 后端的 SSO 回调（`POST /auth/sso/callback`）尚未落地，这里先用**账号选择**占位：
+ * 选中即向**开发登录接口**换一个真令牌（后端要开着 `FORGEPILOT_DEV_LOGIN=1`），
+ * 再调 `/me` 拿主体与能力。换成真实 SSO 时只需替换取令牌的方式。
  */
 
 import { useState } from 'react'
 
+import { api } from '../api'
 import { useAuth } from '../state/useAuth'
 
 const ACCOUNTS = [
-  { token: 'mock-engineer', name: '林子', role: '研发工程师 · 可开工' },
-  { token: 'mock-owner', name: '周敏', role: '交易模块 owner · 可合入' },
-  { token: 'mock-viewer', name: '陈默', role: '评审人 · 只读' },
+  { name: '林子', role: '研发工程师 · 可开工' },
+  { name: '周敏', role: '交易模块 owner · 可合入' },
+  { name: '陈默', role: '评审人 · 只读' },
 ]
 
 export function LoginPage() {
@@ -20,10 +22,11 @@ export function LoginPage() {
   const [pending, setPending] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const handlePick = async (token: string) => {
-    setPending(token)
+  const handlePick = async (name: string) => {
+    setPending(name)
     setError(null)
     try {
+      const { token } = await api.devLogin(name)
       await signIn(token)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -43,11 +46,11 @@ export function LoginPage() {
         <div className="acct-list">
           {ACCOUNTS.map((account) => (
             <button
-              key={account.token}
+              key={account.name}
               type="button"
               className="acct"
               disabled={pending !== null}
-              onClick={() => void handlePick(account.token)}
+              onClick={() => void handlePick(account.name)}
             >
               <span className="avatar">{account.name.slice(0, 1)}</span>
               <span style={{ minWidth: 0 }}>
@@ -64,7 +67,9 @@ export function LoginPage() {
             登录失败：{error}
           </div>
         ) : null}
-        <div className="login-note">演示环境使用本地账号，接入企业 SSO 后此处替换。</div>
+        <div className="login-note">
+          演示环境使用本地账号（后端需开启 FORGEPILOT_DEV_LOGIN=1），接入企业 SSO 后此处替换。
+        </div>
       </div>
     </div>
   )

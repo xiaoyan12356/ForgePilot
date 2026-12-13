@@ -172,6 +172,18 @@ export const api = {
       }),
     )
   },
+
+  /**
+   * 开发登录（仅本地演示）：后端要开着 `FORGEPILOT_DEV_LOGIN=1` 才有这条路由。
+   *
+   * **不走 mock 回退** —— 登录失败就该让人看见失败，静默回退成假身份最坏。
+   */
+  devLogin(name: string): Promise<{ token: string; principal_name: string }> {
+    return request<{ token: string; principal_name: string }>('/auth/dev-login', {
+      method: 'POST',
+      body: { name },
+    })
+  },
 }
 
 export { ApiError, NetworkError }

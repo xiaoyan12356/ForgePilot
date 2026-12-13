@@ -6,6 +6,7 @@ trace_id（design §7.1）。
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -20,6 +21,7 @@ from forgepilot.api.middleware.trace import RequestIdMiddleware
 from forgepilot.api.routes import agent as agent_routes
 from forgepilot.api.routes import authz as authz_routes
 from forgepilot.api.routes import commands as commands_routes
+from forgepilot.api.routes import dev_auth as dev_auth_routes
 from forgepilot.api.routes import evidence as evidence_routes
 from forgepilot.api.routes import experience as experience_routes
 from forgepilot.api.routes import health as health_routes
@@ -30,6 +32,7 @@ from forgepilot.api.routes import prs as prs_routes
 from forgepilot.api.routes import rounds as rounds_routes
 from forgepilot.api.routes import tasks as tasks_routes
 from forgepilot.api.routes import tickets as tickets_routes
+from forgepilot.api.routes.dev_auth import DEV_LOGIN_ENV
 
 #: 基础路径（design §3.1.1）
 API_PREFIX = "/api/v1"
@@ -39,6 +42,8 @@ API_PREFIX = "/api/v1"
 IDEMPOTENCY_EXEMPT_PATHS = (
     f"{API_PREFIX}/authz/check",
     f"{API_PREFIX}/authz/check/batch",
+    # 认证类接口不是业务写操作 —— 换一张令牌不该进幂等表
+    f"{API_PREFIX}/auth/dev-login",
 )
 
 
@@ -49,6 +54,7 @@ def create_app(
     idempotency_wait_seconds: float = 5.0,
     verification_runner: Any | None = None,
     intent_classifier: Any | None = None,
+    dev_login: bool | None = None,
 ) -> FastAPI:
     """创建应用。
 
@@ -65,6 +71,12 @@ def create_app(
     app.state.verification_runner = verification_runner
     # M9 的意图分类器（模型适配器）—— 未注入时 M9 降级为只读能力
     app.state.intent_classifier = intent_classifier
+
+    # 开发登录（仅本地演示）—— 默认**不注册**。忘了关就是一个公开的认证旁路。
+    if dev_login is None:
+        dev_login = os.environ.get(DEV_LOGIN_ENV) == "1"
+    if dev_login:
+        app.include_router(dev_auth_routes.router, prefix=API_PREFIX)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
