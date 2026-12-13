@@ -28,7 +28,7 @@ from forgepilot.api.auth.tokens import issue_token  # noqa: E402
 DEMO_NAMES = ("林子", "周敏", "陈默")
 
 DB_URL = "postgresql://postgres:postgres@127.0.0.1:5432/forgepilot"
-TOKEN_KEY = "forgepilot.token"
+TOKEN_KEY = "forgepilot.token"  # noqa: S105 - localStorage 的键名，不是密钥
 
 
 async def _principals() -> list[tuple[str, uuid.UUID]]:
