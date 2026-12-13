@@ -115,12 +115,32 @@ export const api = {
     )
   },
 
+  /**
+   * 新建会话（Super Agent 入口 A 的第一步）。
+   *
+   * 走 mock 回退是为了**后端没起时也能演示界面** —— 回退出来的会话 id 只在
+   * mock 路径下有意义（`sendAgentMessage` 的回退分支不查库）。
+   */
+  createAgentSession(contextTicketIds: string[] = []): Promise<{ session_id: string }> {
+    return withFallback(
+      () =>
+        request<{ session_id: string }>('/agent/sessions', {
+          method: 'POST',
+          body: { context_ticket_ids: contextTicketIds },
+          idempotencyKey: crypto.randomUUID(),
+        }),
+      async () => ({ session_id: 'local-session' }),
+    )
+  },
+
   sendAgentMessage(sessionId: string, message: string): Promise<AgentReply> {
     return withFallback(
       () =>
         request<AgentReply>(`/agent/sessions/${sessionId}/messages`, {
           method: 'POST',
-          body: { content: message },
+          // 后端的字段名是 `body`（不是 `content`）
+          body: { body: message },
+          idempotencyKey: crypto.randomUUID(),
         }),
       () => mock.sendAgentMessage(sessionId, message),
     )

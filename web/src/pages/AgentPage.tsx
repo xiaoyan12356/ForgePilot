@@ -18,8 +18,6 @@ interface Message {
   reply?: AgentReply
 }
 
-const SESSION_ID = 'local-session'
-
 const CHIPS = [
   '我有哪些 Bug 在处理',
   '看看待评审的工单',
@@ -32,7 +30,24 @@ export function AgentPage() {
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
+  // 会话 id 要**真建** —— 后端按 id 找会话，写死的假 id 一律 404
+  const [sessionId, setSessionId] = useState<string | null>(null)
   const nextId = useRef(1)
+
+  useEffect(() => {
+    let cancelled = false
+    void api
+      .createAgentSession()
+      .then((created) => {
+        if (!cancelled) setSessionId(created.session_id)
+      })
+      .catch((error: unknown) => {
+        show(error instanceof Error ? error.message : String(error), 'err')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [show])
 
   const send = useCallback(
     async (text: string) => {
@@ -43,7 +58,8 @@ export function AgentPage() {
       const userMessage: Message = { id: nextId.current++, role: 'user', text: content }
       setMessages((current) => [...current, userMessage])
       try {
-        const reply = await api.sendAgentMessage(SESSION_ID, content)
+        if (sessionId === null) return
+        const reply = await api.sendAgentMessage(sessionId, content)
         setMessages((current) => [
           ...current,
           { id: nextId.current++, role: 'agent', text: reply.reply, reply },
@@ -54,7 +70,7 @@ export function AgentPage() {
         setSending(false)
       }
     },
-    [sending, show],
+    [sending, sessionId, show],
   )
 
   useEffect(() => {
