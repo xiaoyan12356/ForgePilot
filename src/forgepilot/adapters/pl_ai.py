@@ -15,6 +15,7 @@ X5 红线：只做适配与调用，不训练、不微调、不管理权重。
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, TypeVar
 
@@ -25,7 +26,7 @@ from forgepilot.adapters.circuit import CircuitConfig
 from forgepilot.adapters.errors import BadDataError
 from forgepilot.adapters.metrics import observe_model_call, observe_model_tokens
 from forgepilot.adapters.model import ModelAdapter
-from forgepilot.adapters.transport import HttpTransport
+from forgepilot.adapters.transport import HttpTransport, HttpxTransport
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
@@ -53,6 +54,14 @@ class PlAi:
     ) -> None:
         self._provider = provider
         self._model = model
+        self._owned_client: Any | None = None
+        if transport is None:
+            # 适配器默认不带传输层（测试要注入假实现）—— 但真跑起来时没人注入，
+            # 于是模型调用永远发不出去。这里补一个真的。
+            import httpx
+
+            self._owned_client = httpx.AsyncClient(timeout=timeout_seconds)
+            transport = HttpxTransport(self._owned_client, timeout=timeout_seconds)
         self._adapter = ModelAdapter(
             base_url=base_url,
             auth_token=api_key,
@@ -65,6 +74,12 @@ class PlAi:
                 retry_requires_idempotency=False,
             ),
         )
+
+    async def aclose(self) -> None:
+        """关掉自建的 HTTP 客户端（注入的传输层不由这里管）。"""
+        if self._owned_client is not None:
+            await self._owned_client.aclose()
+            self._owned_client = None
 
     @property
     def provider(self) -> str:
@@ -163,9 +178,20 @@ def _extract_content(payload: Any) -> str:
     if isinstance(message, dict):
         content = message.get("content")
         if isinstance(content, str):
-            return content
+            return _strip_reasoning(content)
     text = first.get("text")
-    return text if isinstance(text, str) else ""
+    return _strip_reasoning(text) if isinstance(text, str) else ""
+
+
+def _strip_reasoning(text: str) -> str:
+    """剥掉推理模型的 ``<think>...</think>`` 思考块。
+
+    带思考的模型会把推理过程放在正文里 —— 直接 ``json.loads`` 会炸，
+    结构化输出（初筛、意图分类）全部拿不到结果。推理内容不属于回答，
+    剥掉才是正文。
+    """
+    cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE)
+    return cleaned.strip()
 
 
 def _extract_usage(payload: Any) -> dict[str, int]:

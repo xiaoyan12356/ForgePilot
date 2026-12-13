@@ -55,6 +55,18 @@ class ModelAdapter(RestAdapter):
         super().__init__(**kwargs)
         self._breakers: dict[tuple[str, str], CircuitBreaker] = {}
 
+    def _headers(self, request: RestRequest) -> dict[str, str]:
+        """OpenAI 兼容网关要 ``Authorization: Bearer <token>``。
+
+        基类只把 token 原样放进头里（GitLab 风格的 ``PRIVATE-TOKEN``），
+        而 OpenAI 系的网关要求带 ``Bearer `` 前缀。
+        """
+        headers = super()._headers(request)
+        token = headers.get(self.auth_header)
+        if token and not token.lower().startswith("bearer "):
+            headers[self.auth_header] = f"Bearer {token}"
+        return headers
+
     def breaker_for(self, provider: str, model: str) -> CircuitBreaker:
         """取 (provider, model) 维度上的熔断器（design §8.4 的粒度）。"""
         key = (provider, model)

@@ -9,12 +9,14 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from forgepilot.adapters.db.session import create_engine, create_session_factory
+from forgepilot.agent.classifier import ModelIntentClassifier
 from forgepilot.api.errors import register_error_handlers
 from forgepilot.api.middleware.idempotency import IdempotencyMiddleware
 from forgepilot.api.middleware.trace import RequestIdMiddleware
@@ -47,6 +49,23 @@ IDEMPOTENCY_EXEMPT_PATHS = (
 )
 
 
+def load_local_env() -> None:
+    """把 ``.env.local`` / ``.env`` 里的变量装进环境（**不覆盖**已设的）。
+
+    这两个文件都被 gitignore 忽略 —— 本地密钥只落在本机，不入库。
+    """
+    for name in (".env.local", ".env"):
+        path = Path(name)
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#") or "=" not in stripped:
+                continue
+            key, _, value = stripped.partition("=")
+            os.environ.setdefault(key.strip(), value.strip())
+
+
 def create_app(
     *,
     engine: AsyncEngine | None = None,
@@ -60,6 +79,7 @@ def create_app(
 
     ``engine`` / ``session_factory`` 可注入 —— 测试用注入的，生产用默认连接串。
     """
+    load_local_env()
     app = FastAPI(title="ForgePilot Backend", version="0.1.0")
 
     if session_factory is None:
@@ -69,7 +89,10 @@ def create_app(
     app.state.engine = engine
     # 「仅重跑验证」的执行端（跑固定用例的那一端）—— 由宿主注入，接入层不自己连 CI
     app.state.verification_runner = verification_runner
-    # M9 的意图分类器（模型适配器）—— 未注入时 M9 降级为只读能力
+    # M9 的意图分类器（模型适配器）—— 没注入且环境变量里没配模型时，
+    # M9 降级为只读能力并明确告知（Task 31 验收标准 8）
+    if intent_classifier is None:
+        intent_classifier = ModelIntentClassifier.from_env()
     app.state.intent_classifier = intent_classifier
 
     # 开发登录（仅本地演示）—— 默认**不注册**。忘了关就是一个公开的认证旁路。
@@ -84,6 +107,10 @@ def create_app(
         owned = getattr(application.state, "engine", None)
         if owned is not None:
             await owned.dispose()
+        classifier = getattr(application.state, "intent_classifier", None)
+        closer = getattr(classifier, "aclose", None)
+        if closer is not None:
+            await closer()
 
     app.router.lifespan_context = lifespan
 
