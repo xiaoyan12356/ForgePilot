@@ -1,7 +1,13 @@
 """端到端冒烟：起真服务 → 打真接口 → 核对真状态。
 
 不是单元测试的替代品，是「这套东西现在真的跑得起来」的证据：
-建工单 → 令牌 → 会话对话 → 发命令 → 状态真的变了。
+建工单 → 签令牌 → 会话对话 → 发命令 → 状态真的变了。
+
+跑法::
+
+    DATABASE_URL=postgresql+asyncpg://... FORGEPILOT_TOKEN_SECRET=... \\
+      python -m uvicorn forgepilot.api.app:create_app --factory --port 8077 &
+    python scripts/smoke_e2e.py
 """
 
 from __future__ import annotations
@@ -13,35 +19,43 @@ import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "http://127.0.0.1:8077"
 DB = "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/forgepilot"
-SECRET = "local-smoke-secret"
 
 
-def api(path: str, *, method: str = "GET", token: str | None = None, body: dict | None = None):
+def api(
+    path: str,
+    *,
+    method: str = "GET",
+    token: str | None = None,
+    body: dict[str, Any] | None = None,
+) -> tuple[int, dict[str, Any]]:
     """打一个接口，返回 (状态码, 解析后的体)。"""
     data = json.dumps(body).encode() if body is not None else None
-    request = urllib.request.Request(f"{BASE}{path}", data=data, method=method)
+    request = urllib.request.Request(  # noqa: S310 - BASE 是固定的本地地址
+        f"{BASE}{path}", data=data, method=method
+    )
     if token:
         request.add_header("Authorization", f"Bearer {token}")
     if data is not None:
         request.add_header("Content-Type", "application/json")
         request.add_header("Idempotency-Key", str(uuid.uuid4()))
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
+        with urllib.request.urlopen(request, timeout=15) as response:  # noqa: S310 - 本地地址
             return response.status, json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as exc:
         return exc.code, json.loads(exc.read() or b"{}")
 
 
-def seed() -> tuple[uuid.UUID, str, uuid.UUID]:
+async def _seed() -> tuple[uuid.UUID, str, uuid.UUID]:
     """建一个主体 + 一张可开工的工单，返回 (工单 id, 工单号, 主体 id)。"""
-    import asyncpg
+    import asyncpg  # type: ignore[import-untyped]
 
-    async def run() -> tuple[uuid.UUID, str]:
-        conn = await asyncpg.connect(DB.replace("+asyncpg", ""))
+    conn = await asyncpg.connect(DB.replace("+asyncpg", ""))
+    try:
         principal_id = uuid.uuid4()
         await conn.execute(
             "INSERT INTO principals (id, external_id, name, groups, active, created_at, updated_at)"
@@ -63,14 +77,13 @@ def seed() -> tuple[uuid.UUID, str, uuid.UUID]:
             ticket_no,
             principal_id,
         )
-        await conn.close()
         return ticket_id, ticket_no, principal_id
-
-    return asyncio.run(run())
+    finally:
+        await conn.close()
 
 
 def main() -> int:
-    ticket_id, ticket_no, principal_id = seed()
+    ticket_id, ticket_no, principal_id = asyncio.run(_seed())
     sys.path.insert(0, str(ROOT / "src"))
     from forgepilot.api.auth.tokens import issue_token
 
