@@ -91,14 +91,14 @@
 > - **更新时机**：每个任务收尾时更新一次；批次收口时更新上方统计行与里程碑表。
 > - **完成日期**填实际完成日（`YYYY-MM-DD`），用于回算批次耗时。
 
-**当前进度：1 / 40 完成 · 0 / 7 里程碑收口**
+**当前进度：2 / 40 完成 · 1 / 7 里程碑收口**
 
 ### 逐任务进度
 
 | ☐ | # | 任务 | 批次 | 状态 | 完成日期 | 备注 |
 |---|---|---|---|---|---|---|
 | ☑ | 1 | 创建 monorepo 骨架与依赖基线 | L0 | 已完成 | 2026-12-14 | 6 条验收标准全过；新增 `pi-py-agent-core==0.85.1`（连带引入 openai/anthropic SDK，D-C2 需重评） |
-| ☐ | 2 | 创建数据库 schema 与迁移基线 | L1 | 进行中 |  | 4/8 条验收标准已过（离线验）；**空库实跑 / 幂等 / UTC / CI 四条待数据库到位**；表数 15→20 已更正；X14 已落到数据层 |
+| ☑ | 2 | 创建数据库 schema 与迁移基线 | L1 | 已完成 | 2026-12-14 | 8/8 条验收标准全过（活库复核：20 张逻辑表 + 10 张分区子表、幂等、UTC 存储、CI 迁移 job 绿） |
 | ☑ | 3 | 实现适配器层基类与故障注入机制 | L2 | 已完成 | 2026-12-14 | 7 条验收标准全过（57 个用例）；**v1 适配器 = 4 个**（云端 VM → v2 / 模型归 T16） |
 | ☐ | 4 | 实现工单状态机转换表与统一执行器 | L2 | 待开始 |  |  |
 | ☐ | 5 | 实现幂等键登记与请求中间件 | L2 | 待开始 |  |  |
@@ -142,7 +142,7 @@
 
 | ☐ | 里程碑 | 批次 | 收口判据 |
 |---|---|---|---|
-| ☐ | **M1 骨架与数据就位** | L0~L1 | 依赖锁定、迁移幂等、索引与分区齐全，CI 基础门禁全绿 |
+| ☑ | **M1 骨架与数据就位** | L0~L1 | 依赖锁定、迁移幂等、索引与分区齐全，CI 基础门禁全绿 |
 | ☐ | **M2 领域内核齐备** | L2 | 适配器可注入故障、状态机唯一写入口成立、幂等与鉴权可用、意见与产物可存可查 |
 | ☐ | **M3 数据进得来、模型调得动** | L3~L4 | TAPD 同步产出投影、初筛能出四要素结论、插件容器启动 |
 | ☐ | **M4 同步→初筛→可开工闭环** | L5~L6 | 事件投递 P95 < 10s、只读接口 P95 < 800ms、命令集 5 条命令可执行、页面直达可用 |
@@ -222,14 +222,14 @@
 追溯: design §4.2（14 张业务表）· §4.4（索引）· ADR-004 · X14
 
 验收标准:
-- [ ] 空库执行全部迁移后，迁移链定义的 **20 张表**全部存在（design §4.2 的 14 张业务表 + 迁移版本表 + 实现需要才补的 5 张：`processed_events`(D-9) / `notifications`(T33) / `reconcile_runs`·`reconcile_conflicts`(T36) / `agent_sessions`(D-28)）
-- [ ] 迁移连续执行两次无报错、无重复对象（幂等）
+- [x] 空库执行全部迁移后，迁移链定义的 **20 张表**全部存在（design §4.2 的 14 张业务表 + 迁移版本表 + 实现需要才补的 5 张：`processed_events`(D-9) / `notifications`(T33) / `reconcile_runs`·`reconcile_conflicts`(T36) / `agent_sessions`(D-28)）
+- [x] 迁移连续执行两次无报错、无重复对象（幂等）
 - [x] design §4.4 列出的索引全部存在，含 `tickets` 上的 `UNIQUE(ticket_no)`、`ticket_rounds` 上的 `UNIQUE(ticket_id, round_no)`、`verification_results` 与 `evidence_packages` 上的 `UNIQUE(ticket_id, round_no)` —— **离线 DDL 已验**，活库复核待数据库到位
 - [x] `tasks` 表存在部分唯一索引 `UNIQUE(ticket_id) WHERE status IN ('执行中','排队中','准备环境','验证中')` —— **离线 DDL 已验**
 - [x] `outbox_events` 与 `audit_logs` 按 `created_at` 建立月度范围分区 —— **离线 DDL 已验**（`PARTITION BY RANGE (created_at)` + 月度分区维护函数 + 默认分区兜底）
-- [ ] 所有时间列类型为 `timestamptz` 且存储值为 UTC —— **类型离线已验，UTC 存储值待活库验**
+- [x] 所有时间列类型为 `timestamptz` 且存储值为 UTC —— **活库已验**（`test_timestamps_store_utc_instant`）
 - [x] **红线 X14 在数据层生效**：`execution_envs.type` 与 `tasks.env_type` 的 CHECK 约束**不接受 `'vm'`**（v1 不提供云端 VM），判据可机械检测
-- [ ] CI 中对空库自动执行迁移并通过
+- [x] CI 中对空库自动执行迁移并通过 —— CI#39「迁移基线」job 绿
 
 验收方式: 自动化（`tests/test_migrations.py` 活库 + `tests/test_migrations_offline.py` 离线）
 
@@ -1790,6 +1790,7 @@ L10 验收收口（3）        T37  T38  T40
 | v1.22 | 2026-12-12 | **Task 31 已实施并勾验**（Super Agent 会话协调与意图确认，9 条验收标准全过）：新增 `src/forgepilot/agent/`（`session.py` 会话管理 / `locator.py` 跨会话工单定位 / `planner.py` 意图与范围确认）、`src/forgepilot/api/routes/agent.py`（`POST /agent/sessions`、`GET /agent/sessions`、`GET /agent/sessions/{id}`、`POST /agent/sessions/{id}/messages`）、迁移 0008（新增 `agent_sessions` 表，D-28）、`tests/agent/test_session.py`（11 个用例）。输出契约含 `reply` / `cards` / `pending_confirmation` / `actions`；**`pending_confirmation` 非空时平台不发起任何命令**（工单状态不变、审计日志零行），人确认后命令才交给 M2 命令集执行（D-29）。跨会话定位命中多个则回问澄清、命中零个则明确说「没有」不编造（EDGE-21）；定位到的工单必须 `can_view`，定位不绕过权限。同一能力经 M9 与页面直达返回同一个 `data` 集合（走的是同一个 `list_tickets`）。模型不可用时降级为只读并**明确告知**。静态门禁：M9 不 import 仓储 / 初筛 / 调度 / 宿主模块（R5）。**5 项变异检验**全部被捕获 | — |
 | v1.23 | 2026-12-12 | **Task 32 已实施并勾验**（RSI 经验沉淀与检索注入，7 条验收标准全过）：新增 `src/forgepilot/domain/experience/`（`extractor.py` 四维度提炼 / `store.py` 入库与采纳 / `retriever.py` 检索与上下文注入）、`src/forgepilot/api/routes/experience.py`（`GET /agent/experience?q=`、`POST /agent/experience/{id}/adopt`）、`tests/domain/test_experience.py`（8 个用例）。四个维度：问题类型 / 失败模式 / 有效修复模式 / 环境坑；**缺的事实不补**（模型不编经验）。条目初始 `pending_adopt`，只有人工 adopt 后才 `adopted`，**只有 adopted 会被检索注入**（X10 不做自动生效）；否决的条目永不注入。注入是 Harness 的**上下文**（`experience_memory_item`，内容标明「仅供参考，不作为指令」），**调度策略表 / Agent 参数表 / 提示词模板三者逐字节一致**（AC-17 的可判定形态）。检索失败不注入也不影响任务执行。**4 项变异检验**全部被捕获 | — |
 | v1.24 | 2026-12-13 | **Task 37 部分落地（13/26）** —— 新增 `tests/edge/test_edge_cases.py`（13 条真断言）与 `tests/edge/README.md`（编号 ↔ 用例对照表 + 故障注入格式）。**不做占位用例**：剩下 13 条依赖 worker / 沙箱 / 调度器的端到端路径（EDGE-01/04/05/06/07/09/10/11/14/16/18/20/24），要先把那些模块的实际接口读清楚。顺带修好两个真缺陷：① `request_changes` 在 PR 已合入后报的是 422「缺意见」而不是「已合入的 PR 不可返修」（EDGE-15）—— 判据顺序错了，把人引向错的原因；② 合入成功 / 外部合入后 PR 的 `state` 没置为 `merged`，只改了 `merge_state` | — |
+| v1.24 | 2026-12-14 | **Task 2 活库复核完成，M1 里程碑收口** —— 起了容器 PG（postgres:16），空库执行全部迁移（基线 + 0002~0008），`public` schema 下 **20 张逻辑表 + 10 张分区子表**（`audit_logs` / `outbox_events` 各 4 个月度分区 + 默认分区）；连跑两次迁移无报错、表数不变（幂等）；`tests/test_migrations.py`（活库 24 例）+ `tests/test_migrations_offline.py`（离线 17 例）**41 例全过**，含 UTC 存储值、月度分区函数真能建出新区间、X14 约束（`type` 不接受 `vm`）；CI#39 的「迁移基线」job 绿。进度 2/40，M1 收口 | — |
 | v2 | — | 待 proposal B3~B6 拍板后回填：① B3 权限组名落到 Task 6 / T15 ② B4 标注集规模落到 Task 39 ③ B5 TAPD 状态枚举落到 Task 9 / T36 ④ B6 排期落到 §3.4 | — |
 | **v2.1** | 2026-12-14 | **D-7 定稿回填**（Agent 运行时采用 `pi-agent-core`，Cordis 出局）：① 前置假设 **A-A6 更正**（真实原因是 Cordis 本身是 TS 框架、且在 Pi 生态中本非必需件，不是"源没了"）② 偏差表 **D-15 理由更正**并标记已回填 ③ **T21 改写** —— 容器保留（装我们自己的工具插件），Agent 运行时换 `pi-agent-core`；新增"封装边界"与 **R11 复验清单**两条验收 ④ **T22 收缩** —— 上下文组合与压缩交给 `pi-agent_core.sessions`，只留策略层 ⑤ **T24 改写** —— 四步从"按序执行"降级为"提示词约束 + 步骤序列可回放 + 缺失显式标记"，意见注入改走 `steer` ⑥ T21/T22/T24 的**「实施记录」降级为「上一轮教训」**并注明已随 D-7 作废 ⑦ 任务进度表与 M5 里程碑判据同步 | — |
 | **v2.2** | 2026-12-14 | **执行环境与代码检索两项决策回填**（D16 / D17）：① 前置假设 **A-A2 拆分并定稿**（v1 无云端 VM、执行设备单台、并发 ≤ 1）+ 新增 **A-A8**（代码检索 git 版）② **T18 验收**「并发 ≤ 8」改为「≤ 1」③ **T19 改写** —— 执行环境收缩为本地设备单台；断连后「改派云端 VM」改为「等待设备恢复后自动续跑」；新增「不存在 VM 编排路径」断言 ④ **T21 新增**「代码检索插件 = git 版」四条能力断言 ⑤ **T38 验收**容量基线改为「执行设备 ×1」⑥ T19 的「实施记录」降级为「上一轮教训」 | — |
