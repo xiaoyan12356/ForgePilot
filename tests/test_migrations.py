@@ -13,9 +13,9 @@ from typing import Any
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
-from tests.fixtures.db import run_migrations
 
 from forgepilot.adapters.db import Base
+from tests.fixtures.db import run_migrations
 
 # design §4.2 的 14 张业务表 + Alembic 版本表
 # processed_events 是 Task 11 补的消费端去重表 —— design §4.2 未列，

@@ -1,0 +1,1578 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ForgePilot · 从工单到 PR 评审</title>
+<style>
+:root{
+  --bg:#F6F7F9;
+  --surface:#FFFFFF;
+  --surface-2:#FAFBFC;
+  --surface-3:#F2F3F5;
+  --border:#E7E9ED;
+  --border-2:#DDE0E6;
+  --text:#1B1F26;
+  --text-2:#5B6472;
+  --text-3:#8D95A3;
+  --primary:#4B5BF0;
+  --primary-2:#3A4BE0;
+  --primary-w:#EEF0FE;
+  --green:#12A150;
+  --green-w:#E9F7EF;
+  --amber:#D9820B;
+  --amber-w:#FDF3E4;
+  --purple:#7A5AF8;
+  --purple-w:#F2EEFE;
+  --blue:#2B7FFF;
+  --blue-w:#EAF2FF;
+  --red:#E5484D;
+  --red-w:#FDEDEE;
+  --radius:12px;
+  --radius-sm:8px;
+  --shadow-sm:0 1px 2px rgba(16,24,40,.05);
+  --shadow:0 2px 8px rgba(16,24,40,.06), 0 12px 32px rgba(16,24,40,.06);
+  --shadow-lg:0 8px 24px rgba(16,24,40,.10), 0 32px 64px rgba(16,24,40,.14);
+  --mono:"SF Mono",ui-monospace,Menlo,Consolas,"Roboto Mono",monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:var(--bg);color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  font-size:14px;line-height:1.6;-webkit-font-smoothing:antialiased;
+}
+button{font-family:inherit;font-size:inherit;cursor:pointer;border:none;background:none;color:inherit}
+input,textarea,select{font-family:inherit;font-size:inherit;color:inherit}
+a{color:inherit;text-decoration:none}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:#D8DBE0;border-radius:6px;border:3px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-thumb:hover{background:#BFC4CC;background-clip:content-box}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ---------- Shell ---------- */
+.app{display:flex;height:100vh;overflow:hidden}
+.sidebar{
+  width:216px;flex:0 0 216px;background:var(--surface);border-right:1px solid var(--border);
+  display:flex;flex-direction:column;padding:18px 12px 12px;
+}
+.brand{display:flex;align-items:center;gap:9px;padding:2px 8px 20px;font-size:16.5px;font-weight:650;letter-spacing:-.2px}
+.brand-mark{
+  width:26px;height:26px;border-radius:8px;display:grid;place-items:center;color:#fff;font-size:13px;
+  background:linear-gradient(140deg,#5B6BF5,#3A45D8);box-shadow:0 2px 8px rgba(75,91,240,.35);
+}
+.side-label{font-size:11.5px;color:var(--text-3);padding:6px 10px 8px;letter-spacing:.3px}
+.nav-item{
+  display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:var(--radius-sm);
+  color:var(--text-2);font-size:13.5px;margin-bottom:2px;width:100%;text-align:left;transition:background .15s,color .15s;
+}
+.nav-item:hover{background:var(--surface-3);color:var(--text)}
+.nav-item.active{background:var(--primary-w);color:var(--primary-2);font-weight:600}
+.nav-ico{width:16px;text-align:center;font-size:14px;opacity:.9;flex:0 0 16px}
+.nav-badge{margin-left:auto;background:var(--primary);color:#fff;border-radius:20px;font-size:11px;font-weight:600;padding:0 6px;line-height:17px;min-width:18px;text-align:center}
+.nav-item.active .nav-badge{background:var(--primary-2)}
+.side-foot{margin-top:auto;border-top:1px solid var(--border);padding-top:12px;font-size:11.5px;color:var(--text-3);line-height:1.9}
+.side-foot span{display:block}
+.side-foot .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--green);margin-right:6px;vertical-align:1px}
+
+.main{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
+.topbar{
+  height:52px;flex:0 0 52px;background:var(--surface);border-bottom:1px solid var(--border);
+  display:flex;align-items:center;justify-content:space-between;padding:0 20px;gap:16px;
+}
+.crumb{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--text-2);min-width:0}
+.crumb b{color:var(--text);font-weight:600}
+.crumb .sep{color:var(--border-2)}
+.top-actions{display:flex;align-items:center;gap:8px}
+.tbtn{display:flex;align-items:center;gap:5px;padding:6px 10px;border-radius:var(--radius-sm);font-size:13px;color:var(--text-2);border:1px solid transparent}
+.tbtn:hover{background:var(--surface-3);color:var(--text)}
+.tbtn.ghost-btn{border-color:var(--border-2);background:var(--surface)}
+.tbtn.ghost-btn:hover{border-color:var(--primary);color:var(--primary-2)}
+.userchip{
+  display:flex;align-items:center;gap:7px;padding:4px 8px 4px 4px;border-radius:20px;font-size:13px;color:var(--text-2);
+}
+.userchip:hover{background:var(--surface-3)}
+.avatar{width:26px;height:26px;border-radius:50%;background:linear-gradient(140deg,#8FA0F7,#5B6BF5);color:#fff;display:grid;place-items:center;font-size:12px;font-weight:600}
+.page{flex:1;overflow-y:auto;overflow-x:hidden}
+
+/* ---------- Primitives ---------- */
+.btn{display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:var(--radius-sm);font-size:13.5px;font-weight:500;border:1px solid transparent;transition:.15s}
+.btn-primary{background:var(--primary);color:#fff;box-shadow:0 1px 3px rgba(75,91,240,.35)}
+.btn-primary:hover{background:var(--primary-2)}
+.btn-primary:disabled{background:#C3C8D6;box-shadow:none;cursor:not-allowed}
+.btn-default{background:var(--surface);border-color:var(--border-2);color:var(--text)}
+.btn-default:hover{border-color:var(--text-3);color:var(--text)}
+.btn-soft{background:var(--surface-3);color:var(--text-2)}
+.btn-soft:hover{background:#E9EBEF;color:var(--text)}
+.btn-success{background:var(--green);color:#fff}
+.btn-success:hover{filter:brightness(.94)}
+.btn-sm{padding:4px 10px;font-size:12.5px}
+.btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-sm)}
+.tag{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:20px;font-size:12px;font-weight:500;line-height:19px;white-space:nowrap}
+.tag-blue{background:var(--blue-w);color:#1668D6}
+.tag-purple{background:var(--purple-w);color:#6334E8}
+.tag-green{background:var(--green-w);color:#0B8A44}
+.tag-amber{background:var(--amber-w);color:#B26A05}
+.tag-gray{background:var(--surface-3);color:var(--text-2)}
+.tag-red{background:var(--red-w);color:#C62E33}
+.tag-outline{background:transparent;border:1px solid var(--border-2);color:var(--text-2)}
+.mono{font-family:var(--mono);font-size:12.5px;letter-spacing:-.2px}
+.link{color:var(--primary-2);cursor:pointer}
+.link:hover{text-decoration:underline}
+.link-strong{color:var(--primary-2);font-weight:600;cursor:pointer}
+.link-strong:hover{text-decoration:underline}
+.muted{color:var(--text-3)}
+.small{font-size:12.5px}
+.divider{height:1px;background:var(--border);margin:16px 0}
+.row{display:flex;align-items:center;gap:8px}
+.spread{display:flex;align-items:center;justify-content:space-between;gap:12px}
+
+/* ---------- Login ---------- */
+.login-screen{position:fixed;inset:0;background:rgba(22,26,34,.40);backdrop-filter:blur(3px);display:grid;place-items:center;z-index:90;padding:24px}
+.login-card{width:440px;max-width:100%;background:var(--surface);border-radius:16px;box-shadow:var(--shadow-lg);padding:26px 26px 20px;position:relative}
+.login-brand{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-3);margin-bottom:22px}
+.login-card h2{margin:0 0 8px;font-size:21px;letter-spacing:-.4px}
+.login-card .sub{color:var(--text-2);font-size:13.5px;margin:0 0 18px}
+.login-close{position:absolute;top:16px;right:16px;width:26px;height:26px;border-radius:6px;color:var(--text-3);display:grid;place-items:center}
+.login-close:hover{background:var(--surface-3);color:var(--text)}
+.acct{display:flex;align-items:center;gap:11px;border:1px solid var(--border-2);border-radius:10px;padding:11px 12px;cursor:pointer;transition:.15s}
+.acct:hover{border-color:var(--primary);background:var(--primary-w)}
+.acct .avatar{width:32px;height:32px;font-size:13px}
+.acct .n{font-weight:600;font-size:13.5px}
+.acct .r{font-size:12px;color:var(--text-3)}
+.login-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px;padding-top:16px;border-top:1px solid var(--border)}
+.login-note{margin-top:14px;font-size:12px;color:var(--text-3);text-align:center}
+
+/* ---------- Agent ---------- */
+.agent-wrap{max-width:760px;margin:0 auto;padding:0 24px}
+.agent-empty{min-height:calc(100vh - 52px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px 0 70px}
+.hero-mark{
+  width:52px;height:52px;border-radius:16px;display:grid;place-items:center;font-size:24px;color:#fff;margin-bottom:18px;
+  background:linear-gradient(140deg,#5B6BF5,#3A45D8);box-shadow:0 8px 24px rgba(75,91,240,.32);
+}
+.agent-empty h1{margin:0 0 8px;font-size:26px;letter-spacing:-.6px}
+.agent-empty .lead{color:var(--text-2);margin:0 0 26px;font-size:14px}
+.composer{width:100%;background:var(--surface);border:1px solid var(--border-2);border-radius:14px;box-shadow:var(--shadow);transition:.15s}
+.composer:focus-within{border-color:var(--primary);box-shadow:0 2px 8px rgba(75,91,240,.10),0 12px 32px rgba(75,91,240,.10)}
+.composer textarea{width:100%;border:none;outline:none;resize:none;padding:14px 16px 4px;font-size:14px;line-height:1.6;background:transparent;min-height:64px}
+.composer textarea::placeholder{color:var(--text-3)}
+.composer-foot{display:flex;align-items:center;justify-content:space-between;padding:8px 10px 10px 16px}
+.chk{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--text-2);cursor:pointer}
+.chk input{accent-color:var(--primary);width:14px;height:14px;margin:0}
+.send-btn{width:32px;height:32px;border-radius:9px;background:var(--primary);color:#fff;display:grid;place-items:center;font-size:15px;box-shadow:0 2px 6px rgba(75,91,240,.35)}
+.send-btn:hover{background:var(--primary-2)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:18px}
+.chip{border:1px solid var(--border-2);background:var(--surface);border-radius:20px;padding:6px 13px;font-size:12.5px;color:var(--text-2);display:inline-flex;align-items:center;gap:6px;transition:.15s}
+.chip:hover{border-color:var(--primary);color:var(--primary-2);background:var(--primary-w)}
+.chip .ci{opacity:.7}
+
+.chat{max-width:800px;margin:0 auto;padding:26px 24px 190px}
+.msg{display:flex;gap:12px;margin-bottom:24px}
+.msg.user{flex-direction:row-reverse}
+.msg .who{width:28px;height:28px;border-radius:8px;flex:0 0 28px;display:grid;place-items:center;font-size:12px;margin-top:2px}
+.msg.agent .who{background:linear-gradient(140deg,#5B6BF5,#3A45D8);color:#fff}
+.msg.user .who{background:#E7E9ED;color:var(--text-2)}
+.bubble-wrap{max-width:78%}
+.msg.user .bubble-wrap{max-width:70%}
+.bubble{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px;box-shadow:var(--shadow-sm)}
+.msg.user .bubble{background:var(--primary-w);border-color:#DCE0FB}
+.bubble p{margin:0 0 10px}
+.bubble p:last-child{margin-bottom:0}
+.agent-name{font-weight:600;font-size:13.5px;margin-bottom:6px}
+
+.reply-card{border:1px solid var(--border);border-radius:12px;background:var(--surface-2);overflow:hidden;margin-top:12px}
+.reply-head{padding:14px 16px 12px}
+.reply-head h3{margin:0 0 4px;font-size:16px;letter-spacing:-.2px}
+.reply-head p{margin:0;color:var(--text-2);font-size:13px}
+.reply-row{display:flex;align-items:center;gap:10px;padding:10px 16px;border-top:1px solid var(--border);background:var(--surface)}
+.reply-row .tid{font-family:var(--mono);font-size:12.5px;color:var(--text-2);flex:0 0 84px}
+.reply-row .t{flex:1;font-size:13.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reply-foot{padding:12px 16px;border-top:1px solid var(--border);background:var(--surface)}
+.callout{
+  display:flex;gap:9px;align-items:flex-start;padding:10px 13px;border-radius:10px;font-size:12.5px;line-height:1.6;
+  background:var(--blue-w);color:#1A5FB4;
+}
+.callout.warn{background:var(--amber-w);color:#8A5406}
+.callout.ok{background:var(--green-w);color:#0B7A3F}
+.callout .ci{flex:0 0 auto;margin-top:1px}
+.chat-dock{position:fixed;left:216px;right:0;bottom:0;padding:14px 24px 18px;background:linear-gradient(to top,var(--bg) 62%,rgba(246,247,249,0));pointer-events:none}
+.chat-dock .inner{max-width:800px;margin:0 auto;pointer-events:auto}
+.chat-dock .composer{box-shadow:var(--shadow)}
+.chat-dock .chips{justify-content:flex-start;margin:0 0 10px;gap:7px}
+.chat-dock .chip{padding:4px 11px;font-size:12px;background:rgba(255,255,255,.9)}
+
+/* ---------- Bugs list ---------- */
+.page-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:4px}
+.page-head h1{margin:0;font-size:24px;letter-spacing:-.5px}
+.page-sub{color:var(--text-2);margin:6px 0 18px;font-size:13.5px}
+.sync-badge{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-2);background:var(--surface);border:1px solid var(--border);border-radius:20px;padding:4px 11px}
+.sync-badge .dot{width:6px;height:6px;border-radius:50%;background:var(--green)}
+.list-wrap{padding:24px 26px 40px}
+.autofix{
+  display:flex;align-items:center;justify-content:space-between;gap:16px;padding:13px 16px;border-radius:var(--radius);
+  background:linear-gradient(100deg,#EEF0FE,#F5F3FE 62%,#F7F8FC);border:1px solid #E1E4FD;margin-bottom:16px;
+}
+.autofix-l{display:flex;align-items:center;gap:12px}
+.autofix-ico{width:32px;height:32px;border-radius:9px;background:#fff;border:1px solid #E1E4FD;display:grid;place-items:center;color:var(--primary);font-size:14px;box-shadow:var(--shadow-sm)}
+.autofix-t{font-weight:600;font-size:13.5px}
+.autofix-s{font-size:12.5px;color:var(--text-2)}
+.autofix-r{display:flex;align-items:center;gap:12px}
+.env-hint{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-2);background:rgba(255,255,255,.75);border:1px solid #E1E4FD;border-radius:20px;padding:4px 11px;cursor:pointer}
+.env-hint:hover{border-color:var(--primary);color:var(--primary-2)}
+.switch{width:40px;height:23px;border-radius:20px;background:#D3D7DE;position:relative;transition:background .2s;flex:0 0 40px}
+.switch::after{content:"";position:absolute;top:2.5px;left:2.5px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:transform .2s}
+.switch.on{background:var(--primary)}
+.switch.on::after{transform:translateX(17px)}
+.tabs{display:flex;align-items:center;gap:2px;border-bottom:1px solid var(--border);margin-bottom:14px;overflow-x:auto}
+.tab{padding:8px 12px;font-size:13px;color:var(--text-2);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tab:hover{color:var(--text)}
+.tab.active{color:var(--primary-2);border-bottom-color:var(--primary);font-weight:600}
+.tab .n{color:var(--text-3);font-size:12px;margin-left:3px}
+.tab.active .n{color:var(--primary)}
+.filters{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.search{display:flex;align-items:center;gap:7px;background:var(--surface);border:1px solid var(--border-2);border-radius:var(--radius-sm);padding:0 10px;height:32px;flex:1;max-width:280px}
+.search:focus-within{border-color:var(--primary)}
+.search input{border:none;outline:none;background:transparent;width:100%;font-size:13px}
+.select{height:32px;border:1px solid var(--border-2);border-radius:var(--radius-sm);background:var(--surface);padding:0 8px;font-size:13px;color:var(--text-2);outline:none}
+.select:focus{border-color:var(--primary)}
+.table-wrap{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-size:12px;color:var(--text-3);font-weight:500;padding:10px 16px;border-bottom:1px solid var(--border);background:var(--surface-2)}
+td{padding:13px 16px;border-bottom:1px solid var(--border);font-size:13.5px;vertical-align:middle}
+tr:last-child td{border-bottom:none}
+tbody tr:hover{background:#FBFBFD}
+td .tid{font-family:var(--mono);font-size:12px;color:var(--text-3);display:block;margin-top:2px}
+td .st{font-size:12px;color:var(--text-2)}
+td .st .dot{width:5px;height:5px;border-radius:50%;background:var(--text-3);display:inline-block;margin-right:6px;vertical-align:1px}
+td .st .dot.live{background:var(--primary);box-shadow:0 0 0 3px var(--primary-w)}
+td.enter{text-align:right;white-space:nowrap}
+.table-foot{display:flex;justify-content:space-between;gap:16px;padding:11px 16px;font-size:12px;color:var(--text-3);background:var(--surface-2);border-top:1px solid var(--border)}
+.empty{padding:44px;text-align:center;color:var(--text-3)}
+
+/* ---------- Ticket pages ---------- */
+.detail-wrap{padding:22px 26px 60px;max-width:1160px}
+.crumb-line{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--text-3);margin-bottom:14px}
+.crumb-line .back{display:inline-flex;align-items:center;gap:5px;color:var(--text-2);cursor:pointer}
+.crumb-line .back:hover{color:var(--primary-2)}
+.tk-head{margin-bottom:20px}
+.tk-head h1{margin:6px 0 8px;font-size:26px;letter-spacing:-.6px}
+.tk-meta{display:flex;align-items:center;gap:16px;font-size:12.5px;color:var(--text-2);flex-wrap:wrap}
+.tk-meta .m{display:inline-flex;align-items:center;gap:5px}
+.two-col{display:grid;grid-template-columns:1.35fr .95fr;gap:16px;align-items:start}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px 20px;box-shadow:var(--shadow-sm)}
+.panel-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.panel-title{font-size:15.5px;font-weight:650;letter-spacing:-.2px}
+.panel-kicker{font-size:11.5px;color:var(--text-3);font-weight:400;margin-left:8px}
+.panel-desc{color:var(--text-2);font-size:13px;margin:0 0 16px}
+.steps{display:flex;flex-direction:column;gap:12px}
+.step{display:flex;gap:11px}
+.step-dot{width:20px;height:20px;border-radius:50%;flex:0 0 20px;display:grid;place-items:center;font-size:11px;border:1.5px solid var(--border-2);color:var(--text-3);background:var(--surface);margin-top:1px}
+.step.done .step-dot{background:var(--green-w);border-color:#BFE7CE;color:var(--green)}
+.step.active .step-dot{border-color:var(--primary);color:var(--primary);background:var(--primary-w)}
+.step.pending .step-dot{color:var(--border-2)}
+.step-t{font-size:13.5px;font-weight:500}
+.step-s{font-size:12.5px;color:var(--text-3)}
+.step.active .step-t{color:var(--primary-2)}
+.step.pending .step-t{color:var(--text-3);font-weight:400}
+.kv{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-bottom:1px dashed var(--border);font-size:13px}
+.kv:last-child{border-bottom:none}
+.kv .k{color:var(--text-3);flex:0 0 auto}
+.kv .v{text-align:right;color:var(--text)}
+.filebox{display:flex;align-items:center;gap:8px;background:var(--surface-3);border-radius:8px;padding:8px 11px;font-family:var(--mono);font-size:12.5px;color:var(--text-2)}
+.receipt{
+  display:flex;align-items:center;gap:12px;padding:13px 16px;border-radius:var(--radius);
+  background:var(--green-w);border:1px solid #C4E8D3;color:#0B7A3F;margin-bottom:18px;
+}
+.receipt .ri{width:26px;height:26px;border-radius:50%;background:var(--green);color:#fff;display:grid;place-items:center;flex:0 0 26px}
+.receipt .rt{font-weight:600;font-size:13.5px}
+.receipt .rs{font-size:12.5px;opacity:.9}
+
+/* ---------- Repair process ---------- */
+.repair-grid{display:grid;grid-template-columns:250px 1fr;gap:16px;align-items:start}
+.timeline{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px 18px 20px;position:sticky;top:16px}
+.timeline h4{margin:0 0 16px;font-size:12.5px;color:var(--text-3);font-weight:500}
+.tl-item{display:flex;gap:11px;position:relative;padding-bottom:20px}
+.tl-item:last-child{padding-bottom:0}
+.tl-item::before{content:"";position:absolute;left:9px;top:22px;bottom:2px;width:1.5px;background:var(--border)}
+.tl-item:last-child::before{display:none}
+.tl-dot{width:19px;height:19px;border-radius:50%;flex:0 0 19px;display:grid;place-items:center;font-size:10.5px;font-weight:600;border:1.5px solid var(--border-2);color:var(--text-3);background:var(--surface);z-index:1}
+.tl-item.done .tl-dot{background:var(--green);border-color:var(--green);color:#fff}
+.tl-item.active .tl-dot{background:var(--primary);border-color:var(--primary);color:#fff;box-shadow:0 0 0 4px var(--primary-w)}
+.tl-t{font-size:13.5px;font-weight:500;line-height:1.35}
+.tl-item.pending .tl-t{color:var(--text-3);font-weight:400}
+.tl-s{font-size:12px;color:var(--text-3);margin-top:2px}
+.tl-item.active .tl-s{color:var(--primary-2)}
+.step-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.step-label{font-size:12.5px;color:var(--text-3)}
+.step-title{font-size:12.5px;color:var(--text-3)}
+.h3{font-size:17px;font-weight:650;letter-spacing:-.3px;margin:8px 0 6px}
+.p{color:var(--text-2);font-size:13.5px;margin:0 0 14px}
+.opinions{margin-top:18px;border-top:1px solid var(--border);padding-top:14px}
+.op-title{font-size:13px;font-weight:600;margin-bottom:12px;display:flex;align-items:center;gap:8px}
+.op{border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:10px;background:var(--surface-2)}
+.op.human{background:var(--surface)}
+.op-badge{float:right;font-size:11.5px;padding:1px 8px;border-radius:20px;white-space:nowrap}
+.op-badge.done{background:var(--green-w);color:var(--green)}
+.op-badge.queued{background:var(--amber-w);color:var(--amber)}
+.op-who{font-weight:600;font-size:13px;margin-bottom:4px;display:flex;align-items:center;gap:7px}
+.op-who .mini{width:20px;height:20px;border-radius:6px;background:#E7E9ED;color:var(--text-2);display:grid;place-items:center;font-size:10px;font-weight:600}
+.op-who .mini.agent{background:linear-gradient(140deg,#5B6BF5,#3A45D8);color:#fff}
+.op-text{font-size:13.5px;color:var(--text);margin:0}
+.op-foot{margin-top:8px;font-size:12px;color:var(--text-3);display:flex;gap:12px;align-items:center}
+.op-foot .mono{font-size:11.5px}
+.feedback-bar{display:flex;gap:10px;align-items:stretch;margin-top:14px}
+.feedback-bar .fb{flex:1;display:flex;align-items:center;border:1px solid var(--border-2);border-radius:10px;background:var(--surface);padding-left:12px;transition:.15s}
+.feedback-bar .fb:focus-within{border-color:var(--primary)}
+.feedback-bar input{flex:1;border:none;outline:none;background:transparent;padding:9px 0;font-size:13.5px}
+.feedback-bar input::placeholder{color:var(--text-3)}
+
+/* ---------- PR review ---------- */
+.pr-strip{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px}
+.pr-strip .ps{display:flex;align-items:center;gap:9px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:11px 14px;font-size:13px}
+.pr-strip .ps .ic{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11px;flex:0 0 20px}
+.pr-strip .ps.ok .ic{background:var(--green-w);color:var(--green)}
+.pr-strip .ps .r{margin-left:auto;color:var(--text-3);font-size:12.5px}
+.review-tabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin:18px 0 16px}
+.review-tab{padding:8px 14px;font-size:13.5px;color:var(--text-2);border-bottom:2px solid transparent;margin-bottom:-1px;display:inline-flex;align-items:center;gap:6px}
+.review-tab.active{color:var(--primary-2);border-bottom-color:var(--primary);font-weight:600}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:18px}
+.cmp{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.cmp-h{padding:11px 14px;border-bottom:1px solid var(--border);background:var(--surface-2)}
+.cmp-h .t{font-size:13.5px;font-weight:600}
+.cmp-h .s{font-size:11.5px;color:var(--text-3);font-family:var(--mono)}
+.cmp-body{padding:14px}
+.mock{border:1px solid var(--border);border-radius:9px;overflow:hidden;background:#fff}
+.mock-bar{display:flex;align-items:center;justify-content:space-between;padding:6px 10px;background:var(--surface-2);border-bottom:1px solid var(--border);font-size:11px;color:var(--text-3)}
+.mock-body{padding:12px 14px;min-height:86px}
+.mock-row{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-2);padding:3px 0}
+.mock-dot{width:12px;height:12px;border-radius:50%;border:1.5px solid var(--border-2);flex:0 0 12px}
+.mock-dot.on{border-color:var(--primary);background:var(--primary-w)}
+.mock-dot.err{border-color:var(--red);background:var(--red-w)}
+.mock-foot{padding:7px 10px;border-top:1px solid var(--border);font-size:11px;color:var(--text-3);display:flex;justify-content:space-between}
+.verdict{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 13px;border-radius:10px;margin-bottom:12px}
+.verdict.bad{background:var(--red-w);border:1px solid #F5C9CB;color:#A32227}
+.verdict.good{background:var(--green-w);border:1px solid #C4E8D3;color:#0B7A3F}
+.verdict .vt{font-size:13px;font-weight:600}
+.verdict .vs{font-size:12px;opacity:.9}
+.reg-table{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.reg-row{display:grid;grid-template-columns:1.6fr .9fr .5fr .5fr;gap:10px;align-items:center;padding:11px 15px;border-bottom:1px solid var(--border);font-size:13px}
+.reg-row:last-child{border-bottom:none}
+.reg-row.head{background:var(--surface-2);font-size:11.5px;color:var(--text-3);padding:9px 15px}
+.reg-note{padding:11px 15px;font-size:12.5px;color:var(--text-2);background:var(--surface-2);border-top:1px solid var(--border)}
+.rootcause{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);padding:16px 18px;margin-bottom:14px}
+.rootcause .rc-h{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;margin-bottom:8px}
+.diff{border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;background:var(--surface)}
+.diff-item{border-bottom:1px solid var(--border);padding:14px 16px}
+.diff-item:last-child{border-bottom:none}
+.diff-t{display:flex;align-items:center;gap:9px;font-size:13.5px;font-weight:600;margin-bottom:8px}
+.diff-n{width:20px;height:20px;border-radius:6px;background:var(--primary-w);color:var(--primary-2);display:grid;place-items:center;font-size:11px;font-weight:700;flex:0 0 20px}
+.diff-c{background:#FBFBFD;border:1px solid var(--border);border-radius:8px;overflow:hidden;font-family:var(--mono);font-size:12.5px;margin-bottom:8px}
+.diff-c .dl{display:flex;padding:3px 12px;line-height:1.75;white-space:pre}
+.diff-c .dl .ln{flex:0 0 34px;color:var(--text-3);text-align:right;padding-right:12px;user-select:none}
+.diff-c .del{background:var(--red-w);color:#A32227}
+.diff-c .add{background:var(--green-w);color:#0B6E3B}
+.diff-note{font-size:12.5px;color:var(--text-2);display:flex;align-items:flex-start;gap:8px}
+.diff-note .cb{width:14px;height:14px;border-radius:4px;border:1.5px solid var(--border-2);flex:0 0 14px;margin-top:3px}
+
+/* ---------- Modal ---------- */
+.mask{position:fixed;inset:0;background:rgba(20,24,33,.42);display:grid;place-items:center;z-index:80;padding:24px;animation:fade .16s ease}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.modal{background:var(--surface);border-radius:14px;box-shadow:var(--shadow-lg);width:560px;max-width:100%;max-height:88vh;display:flex;flex-direction:column;animation:pop .18s cubic-bezier(.2,.9,.3,1.1)}
+@keyframes pop{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+.modal.wide{width:760px}
+.modal-head{padding:16px 20px 12px;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;border-bottom:1px solid var(--border)}
+.modal-title{font-size:16.5px;font-weight:650;letter-spacing:-.2px}
+.modal-sub{font-size:12.5px;color:var(--text-2);margin-top:3px}
+.modal-body{padding:18px 20px;overflow-y:auto}
+.modal-foot{padding:14px 20px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--surface-2);border-radius:0 0 14px 14px}
+.modal-close{width:26px;height:26px;border-radius:6px;color:var(--text-3);display:grid;place-items:center;flex:0 0 26px}
+.modal-close:hover{background:var(--surface-3);color:var(--text)}
+.field{margin-bottom:16px}
+.field-label{font-size:12.5px;color:var(--text-2);margin-bottom:7px;display:block}
+.env-opt{display:flex;gap:12px;padding:13px;border:1px solid var(--border-2);border-radius:10px;cursor:pointer;transition:.15s;align-items:flex-start}
+.env-opt:hover{border-color:var(--primary)}
+.env-opt.sel{border-color:var(--primary);background:var(--primary-w);box-shadow:0 0 0 1px var(--primary) inset}
+.env-opt .radio{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--border-2);flex:0 0 16px;margin-top:2px;display:grid;place-items:center}
+.env-opt.sel .radio{border-color:var(--primary);border-width:5px}
+.env-opt .n{font-weight:600;font-size:13.5px}
+.env-opt .d{font-size:12.5px;color:var(--text-2);margin-top:2px}
+.env-opt .ico{width:34px;height:34px;border-radius:9px;background:var(--surface-3);display:grid;place-items:center;font-size:16px;flex:0 0 34px}
+.linked-op{border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:9px;background:var(--surface-2)}
+.linked-op .lh{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin-bottom:5px}
+.linked-op .lt{font-size:12.5px;color:var(--text-2);margin:0 0 7px}
+.linked-op .lf{display:flex;align-items:center;gap:12px;font-size:11.5px;color:var(--text-3)}
+.linked-op .lf .mono{font-size:11px}
+.linked-op .lf .sp{margin-left:auto;display:flex;gap:12px}
+.linked-op .lf .sp a{color:var(--primary-2);cursor:pointer}
+.linked-op .lf .sp a:hover{text-decoration:underline}
+.stepper{display:flex;align-items:center;gap:10px;background:var(--surface-3);border-radius:9px;padding:9px 13px;font-size:12.5px;color:var(--text-2);margin-bottom:16px}
+.stepper b{color:var(--text);font-weight:600}
+.notebox{background:var(--surface-3);border-left:2.5px solid var(--primary);border-radius:0 8px 8px 0;padding:10px 14px;font-size:12.5px;color:var(--text-2);margin-bottom:16px}
+.textarea{width:100%;border:1px solid var(--border-2);border-radius:9px;padding:10px 12px;font-size:13.5px;resize:vertical;min-height:76px;outline:none;line-height:1.6}
+.textarea:focus{border-color:var(--primary)}
+.env-pick{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--border-2);border-radius:9px;padding:10px 13px;font-size:13.5px;cursor:pointer}
+.env-pick:hover{border-color:var(--primary)}
+.env-pick .v{display:flex;align-items:center;gap:7px;color:var(--text-2)}
+
+/* ---------- Toast ---------- */
+.toast-wrap{position:fixed;bottom:24px;right:24px;z-index:120;display:flex;flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none}
+.toast{background:#1B1F26;color:#fff;border-radius:10px;padding:10px 16px;font-size:13px;box-shadow:var(--shadow-lg);display:flex;align-items:center;gap:8px;animation:tin .2s ease}
+@keyframes tin{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+.toast .ti{color:#4ADE80}
+
+/* ---------- Misc ---------- */
+.hint-pill{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-2);background:var(--surface);border:1px solid var(--border);border-radius:20px;padding:4px 12px}
+.badge-dot{width:6px;height:6px;border-radius:50%;background:var(--primary)}
+@media (max-width:1080px){
+  .two-col{grid-template-columns:1fr}
+  .repair-grid{grid-template-columns:1fr}
+  .timeline{position:static}
+  .compare{grid-template-columns:1fr}
+  .pr-strip{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div id="modal-root"></div>
+<div class="toast-wrap" id="toast-root"></div>
+
+<script>
+/* =========================================================================
+   ForgePilot · HTML 原型
+   演示账号：林子（研发）。工单、代码改动与测试结果均为演示数据。
+   ========================================================================= */
+
+/* ---------- 数据 ---------- */
+const TICKETS = [
+  { id:'FP-1046', title:'网络恢复后同步队列没有继续', module:'同步', status:'修复中', phase:'repair',
+    progress:['正在定位与修复中','云端 VM'], owner:'林子', branch:'release/mobile',
+    summary:{ rows:[['工单编号','FP-1046'],['负责人','林子'],['目标分支','release/mobile'],['预期行为','网络恢复后，已提交的同步任务应自动继续处理。']] },
+    round:{ n:1, sha:'6df210b' } },
+
+  { id:'FP-1042', title:'客户端超过上限仍在重试', module:'网络', status:'待评审', phase:'review',
+    progress:['已交付 PR #286','—'], owner:'林子', branch:'release/mobile',
+    summary:{ rows:[['工单编号','FP-1042'],['负责人','林子'],['目标分支','release/mobile'],['预期行为','网络切换后，同一请求最多重试 3 次；临时失败时，仍然可以重试成功。']] },
+    pr:{ num:'#286', sha:'a83c51e', round:1, runner:'VM-RUNNER-03', title:'连续重试达到上限后停止' } },
+
+  { id:'FP-1043', title:'返回列表后端设备表丢失', module:'列表', status:'待修复·已就绪', phase:'ready',
+    progress:['复现信息齐全','—'], owner:'林子', branch:'release/mobile',
+    summary:{ rows:[['工单编号','FP-1043'],['负责人','林子'],['目标分支','release/mobile'],['预期行为','从详情返回列表后，设备表不应为空。']] } },
+
+  { id:'FP-1045', title:'横屏时工具栏被遮挡', module:'布局', status:'待修复·待补充', phase:'needinfo',
+    progress:['缺少复现机型','—'], owner:'林子', branch:'release/mobile',
+    summary:{ rows:[['工单编号','FP-1045'],['负责人','林子'],['目标分支','release/mobile'],['预期行为','横屏时工具栏应完整可见。']] } },
+
+  { id:'FP-1048', title:'推送权限状态未及时更新', module:'通知', status:'分析中', phase:'analyzing',
+    progress:['本地模型正在分类','—'], owner:'林子', branch:'release/mobile',
+    summary:{ rows:[['工单编号','FP-1048'],['负责人','林子'],['目标分支','release/mobile'],['预期行为','从系统设置返回后，权限提示应展示当前状态。']] } },
+
+  { id:'FP-1039', title:'清空搜索后列表仍显示结果', module:'搜索', status:'已完成', phase:'done',
+    progress:['PR #279 已合入 release/mobile','—'], owner:'林子', branch:'release/mobile',
+    summary:{ rows:[['工单编号','FP-1039'],['负责人','林子'],['目标分支','release/mobile'],['预期行为','清空搜索词后，列表应展示空态。']] },
+    pr:{ num:'#279', sha:'9ab41e0', round:1, runner:'VM-RUNNER-01', merged:true } },
+];
+
+const STATUS_TAG = {
+  '分析中':'tag-purple', '待修复·已就绪':'tag-blue', '待修复·待补充':'tag-amber',
+  '修复中':'tag-blue', '待评审':'tag-purple', '已完成':'tag-green'
+};
+
+const REPAIR_STEPS = ['定位原因','修改代码','修复验证','回扫验证'];
+const STEP_STATE = { 'FP-1046': { i:0, state:'active' } };
+
+const OPINIONS = {
+  'FP-1046': [
+    { who:'林子', human:true, text:'Wi-Fi 切到蜂窝网络后才会发生，单纯关闭离线模式不复现。', badge:'本轮已处理', bcls:'done',
+      meta:'这是网络切换类的问题，修复时请先确认恢复事件的来源。' },
+    { who:'修复 Agent', human:false, text:'已核查网络切换后的恢复事件，而不是调整轮询间隔。', agent:true },
+    { who:'林子', human:true, text:'请补测冷启动前队列里已有两条待同步记录的情况。', badge:'已收到 · 下一轮处理', bcls:'queued' },
+  ],
+  'FP-1042': [
+    { n:'01', kind:'修复后画面', text:'在修复后的界面点「重试」，没有发出新请求。请选手动点击重试计数，自动重试仍然最多 3 次。',
+      meta:'UT-RETRY-LIMIT · Run #581 · a83c51e', editable:true },
+    { n:'02', kind:'关键代码', text:'在调度下一次请求前检查上限。请保留自动重试 3 次的上限，确认修复没有把正常重试也挡掉。',
+      meta:'src/network/retry.ts:47 · a83c51e', editable:true },
+  ],
+};
+
+const AGENT_SCRIPT = {
+  bugs: () => ({
+    title:'你有 1 张 Bug 在修复，1 份 PR 待评审。',
+    sub:'下面两类工单分别进入修复现场和评审导读。',
+    rows:[
+      { id:'FP-1046', title:'网络恢复后同步队列没有继续', tag:'修复中', tagCls:'tag-blue', action:'查看进度', go:'ticket', id2:'FP-1046' },
+      { id:'FP-1042', title:'客户端超过上限仍在重试', tag:'待评审', tagCls:'tag-purple', action:'查看评审材料', go:'ticket', id2:'FP-1042' },
+    ],
+    foot:'查看我的全部工单 →',
+    note:'本次只是查询，没有启动修复，也不会有任何代码改动。',
+  }),
+  ready: () => ({
+    title:'有 1 张 Bug 已就绪，可以开工。',
+    sub:'下面这张单复现信息齐全。确认工单和执行环境后，我把它交给修复 Agent。',
+    rows:[
+      { id:'FP-1043', title:'返回列表后端设备表丢失', tag:'已就绪', tagCls:'tag-blue', action:'开始修复', go:'start' },
+    ],
+    note:'点「开始修复」后会再确认一次执行环境，确认后才会真正开工。',
+  }),
+};
+
+const envName = (k) => k === 'vm' ? '云端 VM（公司托管）' : '我的电脑（本地执行器）';
+const envDesc = (k) => k === 'vm' ? '公司 VM · 关闭电脑仍能运行。' : 'WIN-DEV-07 已连接 · 适合本地真机。';
+
+/* ---------- 状态 ---------- */
+const state = {
+  loggedIn:false,
+  view:'agent',                 // agent | bugs
+  screen:'agent',               // agent | bugs | ticket
+  ticket:null,
+  tab:'全部',                    // bugs 页签
+  search:'', module:'all',
+  chat:[],                      // {role:'user'|'agent', html}
+  settings:{ autoFix:false, env:'vm' },
+  repair:{ step:0, opinions:[...OPINIONS['FP-1046']], stepState:'active', round:1, sha:'6df210b' },
+  review:{ tab:'behavior', opinions:[...OPINIONS['FP-1042']], merged:false, round:1, sha:'a83c51e',
+           draft:[], feedback:[] },
+  analysis:{ synced:true, done:false },
+  modal:null,
+};
+
+/* ---------- 工具 ---------- */
+const $ = (s,r=document)=>r.querySelector(s);
+const $$ = (s,r=document)=>[...r.querySelectorAll(s)];
+const esc = (s)=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ticketById = (id)=>TICKETS.find(t=>t.id===id);
+
+function toast(msg, icon='✓'){
+  const el=document.createElement('div');
+  el.className='toast';
+  el.innerHTML=`<span class="ti">${icon}</span><span>${esc(msg)}</span>`;
+  $('#toast-root').appendChild(el);
+  setTimeout(()=>{el.style.transition='opacity .25s,transform .25s';el.style.opacity='0';el.style.transform='translateY(-8px)';
+    setTimeout(()=>el.remove(),260);},2600);
+}
+function openModal(html, opts={}){
+  $('#modal-root').innerHTML='';
+  const wrap=document.createElement('div');
+  wrap.className='mask';
+  wrap.innerHTML=`<div class="modal ${opts.wide?'wide':''}">${html}</div>`;
+  wrap.addEventListener('mousedown',e=>{ if(e.target===wrap) closeModal(); });
+  $('#modal-root').appendChild(wrap);
+  state.modal=wrap;
+  return wrap;
+}
+function closeModal(){ if(state.modal){state.modal.remove();state.modal=null;} }
+document.addEventListener('keydown',e=>{ if(e.key==='Escape') closeModal(); });
+
+/* =========================================================================
+   Shell
+   ========================================================================= */
+function shell(inner){
+  const navBtn = (id,ico,label,badge)=>
+    `<button class="nav-item ${state.view===id?'active':''}" data-nav="${id}">
+       <span class="nav-ico">${ico}</span><span>${label}</span>
+       ${badge?`<span class="nav-badge">${badge}</span>`:''}
+     </button>`;
+  return `
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark">◈</span><span>ForgePilot</span></div>
+      <div class="side-label">工作台</div>
+      ${navBtn('agent','▣','Super Agent')}
+      ${navBtn('bugs','◈','我的 Bug','6')}
+      <div class="side-foot">
+        <span><span class="dot"></span>企业内网工作台</span>
+        <span>▪ 演示 · 演示数据</span>
+      </div>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <div class="crumb">${crumbHtml()}</div>
+        <div class="top-actions">
+          <button class="tbtn" data-act="new-chat">＋ 新对话</button>
+          <button class="tbtn" data-act="history">◷ 历史对话</button>
+          <button class="tbtn ghost-btn" data-act="back-agent">▣ 回 Super Agent</button>
+          <div class="userchip"><span class="avatar">林</span><span>林子</span><span class="muted">⌄</span></div>
+        </div>
+      </header>
+      <div class="page" id="page">${inner}</div>
+    </div>
+  </div>`;
+}
+function crumbHtml(){
+  if(state.screen==='ticket' && state.ticket){
+    const t=ticketById(state.ticket);
+    let trail=`<span class="crumb-line" style="margin:0"><span class="back" data-nav="bugs">← 返回我的 Bug</span></span>`;
+    return `${trail}<span class="sep">/</span><b>${t.id}</b><span class="sep">/</span><span>${
+      t.phase==='review'?'PR 导领':t.phase==='repair'?'修复过程':t.phase==='done'?'已合入':t.phase==='analyzing'?'工单初筛':'工单'}</span>`;
+  }
+  if(state.view==='bugs') return `<b>我的 Bug</b>`;
+  return `<b>Super Agent</b>`;
+}
+
+/* =========================================================================
+   登录
+   ========================================================================= */
+function renderLogin(){
+  $('#modal-root').innerHTML = `
+  <div class="login-screen">
+    <div class="login-card">
+      <button class="login-close" data-act="close-login">✕</button>
+      <div class="login-brand"><span class="brand-mark">◈</span>ForgePilot ／ 登录</div>
+      <h2>使用企业账号登录</h2>
+      <p class="sub">登录后只同步分配给你的 Bug。本原型不使用真实 SSO，不需要输入密码。</p>
+      <div class="acct" data-act="demo-login">
+        <span class="avatar">林</span>
+        <div><div class="n">林子</div><div class="r">研发 · 演示账号</div></div>
+      </div>
+      <div class="login-actions">
+        <button class="btn btn-default" data-act="close-login">取消</button>
+        <button class="btn btn-primary" data-act="demo-login">使用演示账号进入 →</button>
+      </div>
+      <div class="login-note">未登录时只能看到欢迎页，不能向 Agent 提问，也看不到任何人的工单、会话或 PR。</div>
+    </div>
+  </div>`;
+}
+
+/* =========================================================================
+   Super Agent
+   ========================================================================= */
+function chipsHtml(){
+  return `<button class="chip" data-chip="bugs"><span class="ci">▤</span>我有哪些 Bug 在处理？</button>
+          <button class="chip" data-chip="pr"><span class="ci">⚑</span>打开示例工单 FP-1042</button>
+          <button class="chip" data-chip="ready"><span class="ci">▷</span>修复一张已就绪的 Bug</button>`;
+}
+function agentInner(){
+  if(state.chat.length===0){
+    return `<div class="agent-empty">
+      <div class="hero-mark">◈</div>
+      <h1>想从哪里开始？</h1>
+      <p class="lead">查我的工单、交给 Agent 修复，或一起读一份 PR。</p>
+      ${composer()}
+      <div class="chips">${chipsHtml()}</div>
+    </div>`;
+  }
+  return `<div class="chat">
+    ${state.chat.map(m=>m.role==='user'
+      ? `<div class="msg user"><span class="who">林</span><div class="bubble-wrap"><div class="bubble">${esc(m.text)}</div></div></div>`
+      : `<div class="msg agent"><span class="who">◈</span><div class="bubble-wrap">
+           <div class="agent-name">Super Agent</div>
+           <div class="bubble">${m.html}</div>
+         </div></div>`).join('')}
+  </div>`;
+}
+function composer(){
+  return `<div class="composer">
+    <textarea id="agent-input" placeholder="问问我的 Bug，或交代一件修复任务..."></textarea>
+    <div class="composer-foot">
+      <label class="chk"><input type="checkbox" checked> 仅查看与我负责的工单</label>
+      <button class="send-btn" data-act="send">↑</button>
+    </div>
+  </div>`;
+}
+function replyCardHtml(data, opts={}){
+  const rows = (data.rows||[]).map(r=>`
+    <div class="reply-row">
+      <span class="tid">${r.id}</span>
+      <span class="t">${esc(r.title)}</span>
+      <span class="tag ${r.tagCls}">${r.tag}</span>
+      <button class="btn btn-default btn-sm" data-act="${r.go}" data-tid="${r.id2||r.id}">${r.action}</button>
+    </div>`).join('');
+  return `<div class="reply-card">
+    <div class="reply-head"><h3>${data.title}</h3><p>${data.sub}</p></div>
+    ${rows}
+    <div class="reply-foot">
+      ${data.note?`<div class="callout"><span class="ci">ⓘ</span><span>${data.note}</span></div>`:''}
+      ${data.foot?`<button class="btn btn-default btn-sm" style="margin-top:10px" data-act="go-bugs">▤ ${data.foot}</button>`:''}
+    </div>
+  </div>`;
+}
+function pushUser(text){ state.chat.push({role:'user',text}); }
+function pushAgent(html){ state.chat.push({role:'agent',html}); }
+
+/* =========================================================================
+   我的 Bug 列表
+   ========================================================================= */
+function bugsInner(){
+  const counts = {'全部':TICKETS.length};
+  TICKETS.forEach(t=>{
+    const k = t.status.includes('待修复') ? '待修复' : t.status;
+    counts[k]=(counts[k]||0)+1;
+  });
+  const tabOrder=['全部','分析中','待修复','修复中','待评审','已完成'];
+  let list = TICKETS.filter(t=>{
+    if(state.tab!=='全部'){
+      const k = t.status.includes('待修复') ? '待修复' : t.status;
+      if(k!==state.tab) return false;
+    }
+    if(state.module!=='all' && t.module!==state.module) return false;
+    if(state.search){
+      const q=state.search.toLowerCase();
+      if(!((t.id+' '+t.title).toLowerCase().includes(q))) return false;
+    }
+    return true;
+  });
+  const modules=[...new Set(TICKETS.map(t=>t.module))];
+  const rows = list.map(t=>{
+    let enter='';
+    if(t.phase==='repair') enter=`<button class="btn btn-default btn-sm" data-act="open" data-tid="${t.id}">看修复过程 →</button>`;
+    if(t.phase==='review') enter=`<button class="btn btn-default btn-sm" data-act="open" data-tid="${t.id}">看 PR 导领 →</button>`;
+    if(t.phase==='ready') enter=`<button class="btn btn-default btn-sm" data-act="start" data-tid="${t.id}">开始修复 →</button>`;
+    if(t.phase==='needinfo') enter = state.needinfo && state.needinfo[t.id]
+      ? `<button class="btn btn-default btn-sm" data-act="start" data-tid="${t.id}">开始修复 →</button>`
+      : `<button class="btn btn-default btn-sm" data-act="open" data-tid="${t.id}">补充信息 →</button>`;
+    if(t.phase==='analyzing') enter=`<button class="btn btn-default btn-sm" data-act="open" data-tid="${t.id}">看初筛 →</button>`;
+    if(t.phase==='done') enter=`<button class="btn btn-default btn-sm" data-act="open" data-tid="${t.id}">看合入记录 →</button>`;
+    const live = (t.phase==='repair');
+    return `<tr>
+      <td><span style="font-weight:500">${esc(t.title)}</span><span class="tid">${t.id}</span></td>
+      <td class="muted">${t.module}</td>
+      <td><span class="tag ${STATUS_TAG[t.status]}">${t.status}</span></td>
+      <td><div class="st"><span class="dot ${live?'live':''}"></span>${t.progress[0]}</div>
+           ${t.progress[1] && t.progress[1]!=='—' ? `<div class="st" style="margin-top:3px;color:var(--text-3);font-size:12px">${t.progress[1]}</div>`:''}</td>
+      <td class="enter">${enter}</td>
+    </tr>`;
+  }).join('');
+
+  return `<div class="list-wrap">
+    <div class="page-head">
+      <h1>我的 Bug</h1>
+      <span class="sync-badge"><span class="dot"></span>TAPD 已同步 · 10:34</span>
+    </div>
+    <p class="page-sub">只同步负责人是「林子」的工单。点一张单，顺着它当前的进度往下走。</p>
+
+    <div class="autofix">
+      <div class="autofix-l">
+        <span class="autofix-ico">⚡</span>
+        <div>
+          <div class="autofix-t">自动修复我的 Bug</div>
+          <div class="autofix-s">只对已就绪的工单生效，不中断在途任务。关闭后工单仍可手动开始。</div>
+        </div>
+      </div>
+      <div class="autofix-r">
+        <span class="env-hint" data-act="open-settings">☁ 默认：${envName(state.settings.env)} <span class="muted">更改</span></span>
+        <button class="switch ${state.settings.autoFix?'on':''}" data-act="toggle-autofix" aria-label="自动修复"></button>
+      </div>
+    </div>
+
+    <div class="tabs">
+      ${tabOrder.map(k=>`<button class="tab ${state.tab===k?'active':''}" data-tab="${k}">${k}<span class="n">${counts[k]||0}</span></button>`).join('')}
+    </div>
+
+    <div class="filters">
+      <div class="search"><span class="muted">⌕</span><input id="bug-search" placeholder="搜索工单号或标题" value="${esc(state.search)}"></div>
+      <select class="select" id="mod-filter">
+        <option value="all">所有模块</option>
+        ${modules.map(m=>`<option value="${m}" ${state.module===m?'selected':''}>${m}</option>`).join('')}
+      </select>
+      <select class="select"><option>负责人：我</option></select>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th style="width:30%">工单</th><th style="width:8%">模块</th><th style="width:14%">状态</th><th style="width:26%">当前进展</th><th style="text-align:right">进入</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="5"><div class="empty">没有符合条件的工单</div></td></tr>`}</tbody>
+      </table>
+      <div class="table-foot">
+        <span>显示 ${list.length}/${TICKETS.length} 个个人工单</span>
+        <span>详情权限只对 PR 合入成功、工程师本人「已提交」</span>
+      </div>
+    </div>
+  </div>`;
+}
+
+/* =========================================================================
+   工单详情：分析中 / 待补充
+   ========================================================================= */
+function ticketHead(t, extra=''){
+  return `<div class="tk-head">
+    <div class="row" style="gap:10px">
+      <span class="mono muted">${t.id}</span>
+      <span class="tag ${STATUS_TAG[t.status]}">${t.status}</span>
+    </div>
+    <h1>${esc(t.title)}</h1>
+    <div class="tk-meta">
+      <span class="m">◈ ${t.module}</span>
+      <span class="m">♙ 负责人：${t.owner}</span>
+      <span class="m">⑂ ${t.branch}</span>
+      ${extra}
+    </div>
+  </div>`;
+}
+function summaryCard(t){
+  return `<div class="panel">
+    <div class="panel-h"><div><span class="panel-title">工单摘要</span><span class="panel-kicker">来自缺陷系统</span></div></div>
+    ${t.summary.rows.map(([k,v])=>`<div class="kv"><span class="k">${k}</span><span class="v">${esc(v)}</span></div>`).join('')}
+  </div>`;
+}
+function analysisInner(t){
+  const done = state.analysis.done;
+  return `<div class="detail-wrap">
+    ${ticketHead(t)}
+    <div class="two-col">
+      <div class="panel">
+        <div class="panel-h">
+          <div><span class="panel-title">工单初筛</span><span class="panel-kicker">本地分类模型</span></div>
+        </div>
+        <h3 class="h3" style="margin-top:0">正在确认这张工单是否可开修</h3>
+        <p class="p">这里只做分类和信息检查，尚未启动修复，也没有选择执行机。</p>
+        <div class="steps">
+          <div class="step done">
+            <span class="step-dot">✓</span>
+            <div><div class="step-t">已同步个人工单</div><div class="step-s">已读取工单正文和目标版本。</div></div>
+          </div>
+          <div class="step ${done?'done':'active'}">
+            <span class="step-dot">${done?'✓':'◌'}</span>
+            <div>
+              <div class="step-t">${done?'复现条件不足，已转为「待补充」':'正在识别复现条件与预期'}</div>
+              <div class="step-s">${done?'缺少复现机型（横屏机型与系统版本）。完成后进入「待补充」或「已就绪」。':'完成后进入「待补充」或「已就绪」。'}</div>
+            </div>
+          </div>
+        </div>
+        ${done
+          ? `<div class="callout warn" style="margin-top:14px"><span class="ci">!</span><span>复现条件不足：工单里没有说明复现机型。已转为「待补充」，要求人工介入补充信息后重新分析。</span></div>
+             <div class="row" style="margin-top:14px;gap:10px"><button class="btn btn-primary" data-act="goto-needinfo" data-tid="${t.id}">去补充信息 →</button>
+             <button class="btn btn-default" data-nav="bugs">返回我的 Bug</button></div>`
+          : `<div class="row" style="margin-top:16px"><button class="btn btn-primary" data-act="sim-analysis">模拟收到初筛结果 →</button></div>`}
+      </div>
+      ${summaryCard(t)}
+    </div>
+  </div>`;
+}
+function needinfoInner(t){
+  const filled = state.needinfo && state.needinfo[t.id];
+  return `<div class="detail-wrap">
+    ${ticketHead(t)}
+    ${filled
+      ? `<div class="callout ok" style="margin-bottom:16px"><span class="ci">✓</span><span>信息已补充，重新分析完成，这张单已转为「已就绪」。下一步确认执行环境后开工。</span></div>`
+      : `<div class="callout warn" style="margin-bottom:16px"><span class="ci">!</span><span>关键信息缺失就转为「待补充」，要求人工介入补充信息后重新分析。补充后这张单会重新进入初筛。</span></div>`}
+    <div class="two-col">
+      <div class="panel">
+        <div class="panel-h"><div><span class="panel-title">补充信息</span><span class="panel-kicker">人工介入</span></div></div>
+        <p class="p">本地模型无法从工单里判断复现机型，需要你补一条。</p>
+        <div class="field">
+          <label class="field-label">复现机型与系统版本</label>
+          <input id="need-input" class="textarea" style="min-height:56px" placeholder="例如：iPhone 15 · iOS 18.2 · 横屏" value="${esc(filled||'')}">
+        </div>
+        ${filled
+          ? `<button class="btn btn-primary" data-act="start" data-tid="${t.id}">确认工单与执行环境，开始修复 →</button>`
+          : `<button class="btn btn-primary" data-act="fill-need" data-tid="${t.id}">提交并重新分析 →</button>`}
+      </div>
+      ${summaryCard(t)}
+    </div>
+  </div>`;
+}
+function openStartConfirm(tid){
+  const t = ticketById(tid);
+  if(!state.startEnv) state.startEnv = state.settings.env;
+  openModal(`
+    <div class="modal-head">
+      <div><div class="modal-title">开始修复 ${t.id}？</div>
+        <div class="modal-sub">确认工单和执行环境后，才会交给修复 Agent 开工。</div></div>
+      <button class="modal-close" data-act="close-modal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="kv"><span class="k">工单</span><span class="v">${t.id} · ${esc(t.title)}</span></div>
+      <div class="kv"><span class="k">当前状态</span><span class="v"><span class="tag ${STATUS_TAG[t.status]}">${t.status}</span></span></div>
+      <div class="kv"><span class="k">目标分支</span><span class="v">${t.branch}</span></div>
+      <div class="field-label" style="margin:18px 0 10px;font-weight:600;color:var(--text)">执行环境</div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <label class="env-opt ${state.startEnv==='vm'?'sel':''}" data-act="pick-start-env" data-env="vm">
+          <span class="radio"></span><span class="ico">☁</span>
+          <span><span class="n">云端 VM（公司托管）</span><span class="d">${envDesc('vm')}</span></span>
+        </label>
+        <label class="env-opt ${state.startEnv==='local'?'sel':''}" data-act="pick-start-env" data-env="local">
+          <span class="radio"></span><span class="ico">🖥</span>
+          <span><span class="n">我的电脑（本地执行器）</span><span class="d">${envDesc('local')}</span></span>
+        </label>
+      </div>
+      <div class="notebox" style="margin-top:18px">开工后进度记在这张工单上，切换对话也不会中断任务。</div>
+    </div>
+    <div class="modal-foot">
+      <span class="muted small">执行环境：${envName(state.startEnv)}</span>
+      <div class="row" style="gap:10px">
+        <button class="btn btn-default" data-act="close-modal">取消</button>
+        <button class="btn btn-primary" data-act="confirm-start" data-tid="${t.id}">确认并开工 →</button>
+      </div>
+    </div>`);
+}
+
+/* =========================================================================
+   修复过程
+   ========================================================================= */
+function repairOf(id){
+  if(!state.repairs) state.repairs={};
+  if(!state.repairs[id]){
+    state.repairs[id]={ step:0, states:['pending','pending','pending','pending'], opinions:[], round:1, sha:'6df210b' };
+  }
+  return state.repairs[id];
+}
+function repairInner(t){
+  const r = repairOf(t.id);
+  const cur = REPAIR_STEPS[r.step];
+  const isNew = t.id==='FP-1043';
+  const opinions = r.opinions.length ? r.opinions : (isNew?[]:OPINIONS['FP-1046'].map(o=>({...o})));
+  if(!r.opinions.length && !isNew) r.opinions = opinions;
+  const stepBody = isNew
+    ? `<h3 class="h3">${['开始复现并定位失败路径','按定位结果修改代码','跑通复现用例','回扫相关回归'][r.step]}</h3>
+       <p class="p">已在新一轮中启动，模型正在读取相关代码与历史提交。</p>
+       <div class="filebox">▤ src/list/device-table.ts</div>`
+    : `<h3 class="h3">${['初步怀疑恢复事件没有唤醒队列','已把恢复事件和轮询解耦','复现用例通过，等待回扫','回扫完成，验证记录已生成'][r.step]}</h3>
+       <p class="p">${['修复网络后，队列到自动继续处理未完成项。',
+                        '按上一轮的意见收窄作用域：恢复事件只投递一次，不再随轮询间隔补偿。',
+                        '切到蜂窝网络后，待同步记录被完整消费，第 4 次请求没有发出。',
+                        '相关回归 2/2 通过，未覆盖场景已记录在报告里。'][r.step]}</p>
+       <div class="filebox">▤ ${['src/sync/resume.ts','src/sync/resume.ts','src/sync/resume.test.ts','reports/FP-1046.md'][r.step]}</div>`;
+  return `<div class="detail-wrap">
+    <div class="spread" style="margin-bottom:6px">
+      <div class="row" style="gap:8px"><span class="muted small">当前执行 · 可干预</span></div>
+      <span class="hint-pill">☁ 云端 VM · VM-RUNNER-03</span>
+    </div>
+    ${ticketHead(t, `<span class="tag tag-blue">第 ${r.round} 轮修复</span><span class="mono muted">起点 ${r.sha}</span>`)}
+
+    <div class="repair-grid">
+      <div class="timeline">
+        <h4>执行进度</h4>
+        ${REPAIR_STEPS.map((s,i)=>{
+          const st = i<r.step?'done':i===r.step?'active':'pending';
+          return `<div class="tl-item ${st}">
+            <span class="tl-dot">${st==='done'?'✓':i+1}</span>
+            <div><div class="tl-t">${s}</div><div class="tl-s">${st==='done'?'已完成':st==='active'?'进行中':'未开始'}</div></div>
+          </div>`;
+        }).join('')}
+        <div class="divider"></div>
+        <div class="row" style="gap:6px;color:var(--text-3);font-size:12px"><span>☁</span> 云端 VM 已就绪 · 查看执行环境准备</div>
+        <button class="btn btn-default btn-sm" style="width:100%;margin-top:12px" data-act="demo-next-round">演示：收到验证与 PR →</button>
+      </div>
+
+      <div class="panel">
+        <div class="step-head">
+          <span class="step-label">本轮步骤 ${String(r.step+1).padStart(2,'0')}/04 · ${cur}</span>
+          <span class="tag ${r.step===0?'tag-blue':'tag-gray'}">${r.step===0?'进行中':'待处理'}</span>
+        </div>
+        ${stepBody}
+        <div class="opinions">
+          <div class="op-title">这一步的意见 <span class="muted" style="font-weight:400">${opinions.filter(o=>o.human).length} 条</span></div>
+          ${opinions.length ? opinions.map(o=>opinionHtml(o)).join('') : `<div class="op" style="color:var(--text-3)">还没有人提出意见。你可以在下一步补充说明，不会打断当前任务。</div>`}
+          ${opinions.some(o=>o.badge==='已收到 · 下一轮处理')?`<div class="callout"><span class="ci">ⓘ</span><span>意见会立即记到当前步骤，Agent 在下一轮执行时参考并反馈，不用停止任务或重新开一张单。「已收到」也不等于代码已经改好。</span></div>`:''}
+        </div>
+        <div class="feedback-bar">
+          <div class="fb"><input id="repair-input" placeholder="对「${cur}」补充建议，不重启任务..."><button class="btn btn-default btn-sm" data-act="add-opinion" style="margin-right:5px;border:none">提交意见</button></div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+function opinionHtml(o){
+  if(o.agent) return `<div class="op"><div class="op-who"><span class="mini agent">◈</span>修复 Agent</div><p class="op-text">${esc(o.text)}</p></div>`;
+  const badge = o.badge?`<span class="op-badge ${o.bcls}">${o.badge}</span>`:'';
+  return `<div class="op human">
+    <div class="op-who"><span class="mini">林</span>${o.who||'林子'}${badge}</div>
+    <p class="op-text">${esc(o.text)}</p>
+    ${o.meta?`<div class="op-foot">${o.meta}</div>`:''}
+  </div>`;
+}
+
+/* =========================================================================
+   PR 导领
+   ========================================================================= */
+function reviewInner(t){
+  const pr = t.pr||{};
+  const merged = state.review.merged && t.id==='FP-1042';
+  const round = state.review.round;
+  const canMerge = !merged && state.review.draft.length===0 && round===1;
+  return `<div class="detail-wrap">
+    <div class="spread" style="margin-bottom:16px">
+      <div></div>
+      <div class="row" style="gap:8px">
+        <button class="btn ${canMerge?'btn-success':'btn-default'}" data-act="merge" data-tid="${t.id}" ${canMerge?'':'disabled'}>✓ 同意合入</button>
+        <button class="btn btn-default" data-act="request-changes" data-tid="${t.id}" ${merged?'disabled':''}>✎ 要求返修</button>
+      </div>
+    </div>
+
+    ${merged?`<div class="receipt">
+        <span class="ri">✓</span>
+        <div style="flex:1"><div class="rt">PR ${pr.num} 已合入 ${t.branch}</div>
+        <div class="rs">林子 同意合入 · 第 ${round} 轮 · ${state.review.sha} · ${t.id} 已完成</div></div>
+        <button class="btn btn-default btn-sm" data-nav="bugs">查看已完成工单 →</button>
+      </div>`:''}
+
+    <div class="row" style="gap:9px;margin-bottom:8px">
+      <span class="mono">PR ${pr.num}</span><span class="muted">·</span><span class="mono">${t.id}</span>
+      <span class="tag ${merged?'tag-green':'tag-purple'}">${merged?'已完成':'待评审'}</span>
+    </div>
+    <h1 style="margin:6px 0 8px;font-size:26px;letter-spacing:-.6px">连续重试达到上限后停止</h1>
+    <p class="p" style="margin-bottom:14px">网络切换后，同一请求最多重试 3 次；临时失败时，仍然可以重试成功。</p>
+    <div class="tk-meta" style="margin-bottom:16px">
+      <span class="m">⑂ 第 ${round} 轮修复</span><span class="mono muted">${state.review.sha}</span>
+      <span class="m">☁ 云端 VM · ${pr.runner||'VM-RUNNER-03'}</span>
+    </div>
+
+    <div class="pr-strip">
+      <div class="ps ok"><span class="ic">✓</span><span>原 Bug 验证</span><span class="tag tag-green">通过</span><span class="r">Run #581</span></div>
+      <div class="ps ok"><span class="ic">✓</span><span>相关回归</span><span class="r">2/2 项通过 · 1 个场景未覆盖</span></div>
+    </div>
+
+    ${round>1?`<div class="verdict bad" style="margin-bottom:16px"><div><div class="vt">第 ${round} 轮返修进行中</div>
+      <div class="vs">当前版本的必跑验证尚未通过，暂不能直接合入。</div></div>
+      <button class="btn btn-default btn-sm" data-act="review-history">回看本轮过程</button></div>`:''}
+
+    <div class="review-tabs">
+      <button class="review-tab ${state.review.tab==='behavior'?'active':''}" data-rtab="behavior">▣ 行为与验证</button>
+      <button class="review-tab ${state.review.tab==='rootcause'?'active':''}" data-rtab="rootcause">⟨⟩ 根因与关键代码</button>
+      <button class="review-tab" data-act="review-history">◷ 回看本轮过程</button>
+    </div>
+
+    ${state.review.tab==='behavior'?reviewBehavior(t):reviewRootCause(t)}
+  </div>`;
+}
+function reviewBehavior(t){
+  return `<div class="spread" style="margin-bottom:10px">
+      <h3 class="h3" style="margin:0">原 Bug ｜ 修前与修后</h3>
+      <span class="mono muted">UT-RETRY-LIMIT · Step 04</span>
+    </div>
+    <div class="compare">
+      <div class="cmp">
+        <div class="cmp-h spread"><div><span class="t">基线版本 · 修复前</span> <span class="tag tag-red">基线已复现</span></div><span class="s">6df210b</span></div>
+        <div class="cmp-body">
+          <div class="mock">
+            <div class="mock-bar"><span>内容同步</span><span>Step 04 · 演示</span></div>
+            <div class="mock-body">
+              <div class="mock-row"><span class="mock-dot err"></span>正在重新连接…</div>
+              <div class="mock-row"><span class="mock-dot"></span>齐备加载</div>
+            </div>
+            <div class="mock-foot"><span>基线环境 · WIN-DEV-07</span><span>捕获请求</span></div>
+          </div>
+          <div class="verdict bad" style="margin-top:12px">
+            <div><div class="vt">3 次重试后，又发出第 4 次重试</div><div class="vs">Run #580 · UT-RETRY-LIMIT</div></div>
+            <div class="row" style="gap:10px"><button class="btn btn-default btn-sm" data-act="view-report">查看报告 →</button></div>
+          </div>
+          <div class="row" style="justify-content:flex-end"><button class="link small" data-act="anchor-opinion" data-anchor="修复前画面">对此处提意见</button></div>
+        </div>
+      </div>
+      <div class="cmp">
+        <div class="cmp-h spread"><div><span class="t">PR 版本 · 修复后</span> <span class="tag tag-green">通过</span></div><span class="s">a83c51e</span></div>
+        <div class="cmp-body">
+          <div class="mock">
+            <div class="mock-bar"><span>内容同步</span><span>Step 04 · 演示</span></div>
+            <div class="mock-body">
+              <div class="mock-row"><span class="mock-dot err"></span>同步失败</div>
+              <div class="mock-row"><span class="mock-dot on"></span>重试</div>
+            </div>
+            <div class="mock-foot"><span>PR 环境 · VM-RUNNER-03</span><span>捕获请求</span></div>
+          </div>
+          <div class="verdict good" style="margin-top:12px">
+            <div><div class="vt">3 次重试后，没有第 4 次重试</div><div class="vs">Run #581 · UT-RETRY-LIMIT</div></div>
+            <div class="row" style="gap:10px"><button class="btn btn-default btn-sm" data-act="view-report">查看报告 →</button></div>
+          </div>
+          <div class="row" style="justify-content:space-between">
+            <button class="link small" data-act="anchor-opinion" data-anchor="修复后画面">对此处提意见</button>
+            <button class="link small" data-act="rerun-ci">↻ 仅重跑验证</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <h3 class="h3" style="margin-top:22px">回归 ｜ 原本正常的行为还在吗？ <span class="mono muted" style="font-size:12px">a83c51e</span></h3>
+    <div class="reg-table">
+      <div class="reg-row head"><span>场景</span><span>类型</span><span>结果</span><span></span></div>
+      <div class="reg-row">
+        <span class="mono">UT-RECOVER</span><span class="muted">UI Automation</span>
+        <span class="tag tag-green">通过</span>
+        <span class="row" style="justify-content:flex-end;gap:10px"><button class="link small" data-act="view-report">报告 →</button><button class="link small" data-act="anchor-opinion" data-anchor="回归 UT-RECOVER">对此处提意见</button></span>
+      </div>
+      <div class="reg-row">
+        <span class="mono">UT-RETRY-SCOPE</span><span class="muted">UnitTest</span>
+        <span class="tag tag-green">通过</span>
+        <span class="row" style="justify-content:flex-end;gap:10px"><button class="link small" data-act="view-report">报告 →</button><button class="link small" data-act="anchor-opinion" data-anchor="回归 UT-RETRY-SCOPE">对此处提意见</button></span>
+      </div>
+      <div class="reg-note">未覆盖：连续多次切网络、跨楼层弱网覆盖、测试断言未支付行为优化。</div>
+    </div>`;
+}
+function reviewRootCause(t){
+  const draft = state.review.draft;
+  const items = [
+    { n:'1', t:'在同一次请求上保留计数器',
+      code:[['del','const retry = new RetryState();'],
+            ['add','const retry = request.retryState ?? new RetryState();']],
+      note:'重建对象复用本次请求的次数，不同请求的相互隔离。' },
+    { n:'2', t:'在调度下一次请求前检查上限',
+      code:[['del','scheduleRetry(request);'],
+            ['add','if (retry.count < MAX_RETRIES) { ++retry.count; scheduleRetry(request); }']],
+      note:'到达上限后不再调度，未到上限则保留正常重试。' },
+    { n:'3', t:'归一化停止条件',
+      code:[['del','if (retries >= 3) return;'],
+            ['add','if (retry.count >= MAX_RETRIES) return;']],
+      note:'停止条件读取同一计数，不再读版本记录。' },
+  ];
+  return `
+    ${draft.length?`<div class="verdict bad"><div><div class="vt">暂不能合入</div><div class="vs">有暂存的返修意见，请先提交或逐条清空返修草稿。</div></div>
+      <button class="btn btn-default btn-sm" data-act="request-changes" data-tid="${t.id}">去提交 →</button></div>`:''}
+    <div class="rootcause">
+      <div class="rc-h">ⓘ 根因 <span class="muted small" style="font-weight:400">Root Cause</span></div>
+      <p class="p" style="margin:0">重试分支每次安排重试都会新建计数器，同一次请求的失败次数被清零，停止条件判断也读取版本记录。
+        <button class="link small" style="margin-left:6px">查看版本记录 →</button></p>
+    </div>
+    <div class="panel" style="margin-bottom:16px">
+      <div class="rc-h" style="margin-bottom:8px">⤢ 核心修复概述</div>
+      <p class="p" style="margin:0">同一次错误请求采用计数器，在调度下一次请求前检查上限。</p>
+    </div>
+    <div class="diff">
+      ${items.map((it,idx)=>`<div class="diff-item">
+        <div class="diff-t"><span class="diff-n">${it.n}</span>${it.t}</div>
+        <div class="diff-c">
+          ${it.code.map(([k,l],i)=>`<div class="dl ${k}"><span class="ln">${idx===0?41+i:idx===1?46+i:52+i}</span><span>${esc(l)}</span></div>`).join('')}
+        </div>
+        <div class="diff-note"><span class="cb"></span><span>${it.note}</span></div>
+      </div>`).join('')}
+    </div>
+    <div class="row" style="margin-top:16px"><button class="btn btn-default" data-act="view-evidence">⊘ 核对本版本的测试证据 →</button></div>`;
+}
+
+/* =========================================================================
+   已完成
+   ========================================================================= */
+function doneInner(t){
+  const pr = t.pr||{};
+  const is1042 = t.id==='FP-1042';
+  return `<div class="detail-wrap">
+    <div class="receipt">
+      <span class="ri">✓</span>
+      <div style="flex:1">
+        <div class="rt">PR ${pr.num} 已合入 ${t.branch}</div>
+        <div class="rs">${is1042?'林子 同意合入 · 第 1 轮 · a83c51e':`林子 同意合入 · 第 1 轮 · ${pr.sha||'—'}`} · ${t.id} 已完成</div>
+      </div>
+      <button class="btn btn-default btn-sm" data-nav="bugs">查看已完成工单 →</button>
+    </div>
+    <div class="row" style="gap:9px;margin-bottom:8px">
+      <span class="mono">PR ${pr.num}</span><span class="muted">·</span><span class="mono">${t.id}</span>
+      <span class="tag tag-green">已完成</span>
+    </div>
+    <h1 style="margin:6px 0 16px;font-size:26px;letter-spacing:-.6px">${esc(pr.title||t.title)}</h1>
+    <div class="callout ok" style="margin-bottom:16px"><span class="ci">✓</span><span>这张单已合入。再次打开时仍可回看代码差异、验证报告和修复过程，但不能重复合入，也不能对这份已合入的 PR 发起返修。</span></div>
+    <div class="pr-strip">
+      <div class="ps ok"><span class="ic">✓</span><span>原 Bug 验证</span><span class="tag tag-green">通过</span><span class="r">Run #581</span></div>
+      <div class="ps ok"><span class="ic">✓</span><span>相关回归</span><span class="r">2/2 项通过</span></div>
+    </div>
+    <div class="review-tabs">
+      <button class="review-tab active">▣ 行为与验证</button>
+      <button class="review-tab" data-act="view-evidence">⟨⟩ 根因与关键代码</button>
+      <button class="review-tab" data-act="review-history">◷ 回看本轮过程</button>
+    </div>
+    <div class="panel"><p class="p" style="margin:0">合入记录已归档。点击上方「根因与关键代码」可以回看当时的修复依据。</p></div>
+  </div>`;
+}
+
+/* =========================================================================
+   弹窗
+   ========================================================================= */
+function openSettings(){
+  const s = state.settings;
+  openModal(`
+    <div class="modal-head">
+      <div><div class="modal-title">我的自动修复设置</div>
+        <div class="modal-sub">仅适用于分配给林子的工单。不会更改其他人的设置。</div></div>
+      <button class="modal-close" data-act="close-modal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="spread" style="padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);margin-bottom:20px">
+        <div><div style="font-weight:600;font-size:13.5px">自动修复我的 Bug</div>
+          <div class="muted small" style="margin-top:2px">只对已就绪的工单生效，不中断在途任务。</div></div>
+        <button class="switch ${s.autoFix?'on':''}" data-act="toggle-autofix-modal"></button>
+      </div>
+      <div class="field-label" style="font-weight:600;color:var(--text);margin-bottom:10px">默认执行环境</div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <label class="env-opt ${s.env==='vm'?'sel':''}" data-act="pick-env" data-env="vm">
+          <span class="radio"></span><span class="ico">☁</span>
+          <span><span class="n">云端 VM（公司托管）</span><span class="d">${envDesc('vm')}</span></span>
+        </label>
+        <label class="env-opt ${s.env==='local'?'sel':''}" data-act="pick-env" data-env="local">
+          <span class="radio"></span><span class="ico">🖥</span>
+          <span><span class="n">我的电脑（本地执行器）</span><span class="d">${envDesc('local')}</span></span>
+        </label>
+      </div>
+      ${!s.autoFix?`<div class="notebox" style="margin-top:18px">自动修复关闭，工单仍会同步并完成初筛。</div>`:''}
+    </div>
+    <div class="modal-foot">
+      <span></span>
+      <div class="row" style="gap:10px">
+        <button class="btn btn-default" data-act="close-modal">取消</button>
+        <button class="btn btn-primary" data-act="save-settings">保存设置</button>
+      </div>
+    </div>`);
+}
+function openMergeConfirm(t){
+  openModal(`
+    <div class="modal-head">
+      <div><div class="modal-title">同意合入 PR ${t.pr.num}？</div>
+        <div class="modal-sub">平台启动将这份 PR 合入 ${t.branch}。合入成功后才把关联 Bug 标为「已完成」。</div></div>
+      <button class="modal-close" data-act="close-modal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="kv"><span class="k">工单</span><span class="v">${t.id} · ${esc(t.title)}</span></div>
+      <div class="kv"><span class="k">PR</span><span class="v">${t.pr.num} · 第 ${state.review.round} 轮 · ${state.review.sha}</span></div>
+      <div class="kv"><span class="k">目标分支</span><span class="v">${t.branch}</span></div>
+      <div class="kv"><span class="k">必跑验证</span><span class="v"><span class="tag tag-green">通过</span> 原 Bug + 2/2 回归</span></div>
+    </div>
+    <div class="modal-foot">
+      <span class="muted small">合入后不可重复合入，也不能再对这份 PR 返修。</span>
+      <div class="row" style="gap:10px">
+        <button class="btn btn-default" data-act="close-modal">取消</button>
+        <button class="btn btn-success" data-act="confirm-merge" data-tid="${t.id}">✓ 同意合入</button>
+      </div>
+    </div>`);
+}
+function openRequestChanges(t){
+  const linked = state.review.opinions;
+  const draft = state.review.draft;
+  const rows = [...linked.map(o=>({...o,from:'linked'})), ...draft.map(o=>({...o,from:'draft'}))];
+  openModal(`
+    <div class="modal-head">
+      <div><div class="modal-title">要求返修</div>
+        <div class="modal-sub">把问题集中交给 Agent。本轮沿用同一张工单和未合入的 PR。</div></div>
+      <button class="modal-close" data-act="close-modal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="stepper"><span>第 ${state.review.round} 轮</span><span class="mono">${state.review.sha}</span><span>→</span><b>第 ${state.review.round+1} 轮 返修</b></div>
+      <div class="spread" style="margin-bottom:10px"><div style="font-weight:600;font-size:13px">已关联的意见</div><span class="tag tag-gray">${rows.length}</span></div>
+      <div id="linked-op-list">
+        ${rows.map((o,i)=>`<div class="linked-op" data-idx="${i}">
+          <div class="lh"><span class="diff-n" style="width:18px;height:18px;font-size:10px">${o.n||String(i+1).padStart(2,'0')}</span>${o.kind||o.anchor||'意见'}
+            <span style="margin-left:auto;font-weight:400;font-size:11.5px;color:var(--text-3)">${o.from==='draft'?'草稿':'已关联'}</span></div>
+          <p class="lt">${esc(o.text)}</p>
+          <div class="lf"><span class="mono">${o.meta||'未锚定到具体代码行'}</span>
+            <span class="sp"><a data-act="edit-opinion" data-idx="${i}">编辑</a><a data-act="remove-opinion" data-idx="${i}">移除</a></span></div>
+        </div>`).join('') || `<div class="muted small">还没有关联的意见。</div>`}
+      </div>
+      <button class="btn btn-default btn-sm" style="margin-bottom:18px" data-act="back-to-annotate">＋ 返回页面，继续标注</button>
+      <div class="field">
+        <label class="field-label">整体返修意见</label>
+        <textarea class="textarea" id="chg-text" placeholder="补充这轮需要修正或保持不变的行为。">${esc(state.review.chgText||'')}</textarea>
+      </div>
+      <div class="field-label" style="margin-bottom:8px">本次执行环境</div>
+      <div class="env-pick" data-act="pick-chg-env" data-env="${state.review.env||state.settings.env}">
+        <span class="v">☁ ${envName(state.review.env||state.settings.env)}</span><span class="muted">更改 ⌄</span>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="muted small">${rows.length} 条意见 · 仅在提交后启动返修</span>
+      <div class="row" style="gap:10px">
+        <button class="btn btn-default" data-act="close-modal">取消</button>
+        <button class="btn btn-primary" data-act="submit-changes" data-tid="${t.id}">▷ 提交并开始第 ${state.review.round+1} 轮</button>
+      </div>
+    </div>`);
+}
+function openAnchorOpinion(anchor){
+  openModal(`
+    <div class="modal-head">
+      <div><div class="modal-title">对此处提意见</div><div class="modal-sub">${esc(anchor)} · 意见会关联到这一处，并跟随本张工单进入返修轮次。</div></div>
+      <button class="modal-close" data-act="close-modal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label class="field-label">意见内容</label>
+        <textarea class="textarea" id="anchor-text" placeholder="这里还不对…"></textarea>
+      </div>
+      <div class="notebox">保存草稿不会立即开工；点「提交并开始第 N 轮」后，返修 Agent 才会看到这些意见。</div>
+    </div>
+    <div class="modal-foot">
+      <span class="muted small">关联位置：${esc(anchor)}</span>
+      <div class="row" style="gap:10px">
+        <button class="btn btn-default" data-act="close-modal">取消</button>
+        <button class="btn btn-primary" data-act="save-anchor" data-anchor="${esc(anchor)}">保存为草稿</button>
+      </div>
+    </div>`);
+}
+
+/* =========================================================================
+   路由
+   ========================================================================= */
+function welcomeInner(){
+  return `<div class="agent-empty">
+    <div class="hero-mark">◈</div>
+    <h1>想从哪里开始？</h1>
+    <p class="lead">查我的工单、交给 Agent 修复，或一起读一份 PR。</p>
+    <div class="callout" style="max-width:520px"><span class="ci">ⓘ</span><span>未登录时只能看到欢迎页，不能向 Agent 提问，也看不到任何人的工单、会话或 PR。请先使用企业账号登录。</span></div>
+    <div style="margin-top:18px"><button class="btn btn-primary" data-act="show-login">使用企业账号登录</button></div>
+  </div>`;
+}
+function render(){
+  if(!state.loggedIn){
+    $('#root').innerHTML = shell(welcomeInner()).replace(
+      `<div class="userchip"><span class="avatar">林</span><span>林子</span><span class="muted">⌄</span></div>`,
+      `<button class="btn btn-primary btn-sm" data-act="show-login">登录</button>`
+    );
+    if(!state.loginDismissed) renderLogin();
+    else $('#modal-root').innerHTML='';
+    return;
+
+  }
+  let inner='';
+  if(state.screen==='ticket'){
+    const t = ticketById(state.ticket);
+    if(t.phase==='analyzing') inner = analysisInner(t);
+    else if(t.phase==='needinfo') inner = needinfoInner(t);
+    else if(t.phase==='review') inner = reviewInner(t);
+    else if(t.phase==='done') inner = doneInner(t);
+    else inner = repairInner(t);
+  } else if(state.view==='bugs'){
+    inner = bugsInner();
+  } else {
+    inner = agentInner();
+  }
+  let dock='';
+  if(state.view==='agent' && state.screen==='agent' && state.chat.length){
+    dock = `<div class="chat-dock"><div class="inner">
+      <div class="chips">${chipsHtml()}</div>
+      ${composer()}
+    </div></div>`;
+  }
+  $('#root').innerHTML = shell(inner) + dock;
+  const ta = $('#agent-input');
+  if(ta) ta.addEventListener('keydown',e=>{
+    if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); sendAgent(); }
+  });
+  const s = $('#bug-search');
+  if(s) s.addEventListener('input',e=>{ state.search=e.target.value; render(); const n=$('#bug-search'); if(n){n.focus(); n.setSelectionRange(n.value.length,n.value.length);} });
+  const m = $('#mod-filter');
+  if(m) m.addEventListener('change',e=>{ state.module=e.target.value; render(); });
+}
+function goTicket(id){ state.ticket=id; state.screen='ticket'; state.view='bugs'; render(); }
+function goAgent(){ state.screen='agent'; state.view='agent'; render(); }
+function goBugs(){ state.screen='bugs'; state.view='bugs'; render(); }
+
+/* =========================================================================
+   Super Agent 交互
+   ========================================================================= */
+function sendAgent(){
+  const el = $('#agent-input');
+  const text = (el&&el.value||'').trim();
+  if(!text) return;
+  pushUser(text);
+  const t=text.toLowerCase();
+  if(/fp-1042|示例|导领|评审|pr/.test(t)) pushAgent(prReply());
+  else if(/就绪|开工|开修|开始修复|修复一张/.test(t)) pushAgent(replyCardHtml(AGENT_SCRIPT.ready()));
+  else if(/哪些|有什么|我有|查|列出|处理中/.test(t)) pushAgent(replyCardHtml(AGENT_SCRIPT.bugs()));
+  else pushAgent(`<p>我已经收到任务。Super Agent 会根据工单、目标版本和你的账号权限确定任务对象，再统一调度后续动作。</p>
+     <div class="callout"><span class="ci">ⓘ</span><span>修复进度记在工单上，切换对话也不会中断任务。对话页没有文件夹选择器 —— 说明要办什么事就行。</span></div>`);
+  render();
+}
+function prReply(){
+  return `<p>FP-1042 对应 PR #286，已交付待评审。我把它打开在 PR 导领页。</p>
+     <div class="reply-card"><div class="reply-foot" style="border-top:none">
+       <button class="btn btn-primary btn-sm" data-act="open" data-tid="FP-1042">打开 PR 导领 →</button>
+     </div></div>`;
+}
+function handleChip(kind){
+  if(kind==='bugs'){ pushUser('我有哪些 Bug 在处理？'); pushAgent(replyCardHtml(AGENT_SCRIPT.bugs())); }
+  if(kind==='ready'){ pushUser('修复一张已就绪的 Bug'); pushAgent(replyCardHtml(AGENT_SCRIPT.ready())); }
+  if(kind==='pr'){ pushUser('打开示例工单 FP-1042'); pushAgent(prReply()); }
+  render();
+}
+
+/* =========================================================================
+   事件
+   ========================================================================= */
+document.addEventListener('click', e=>{
+  const nav = e.target.closest('[data-nav]');
+  if(nav){ const k=nav.dataset.nav; if(k==='bugs') goBugs(); else if(k==='agent') goAgent(); return; }
+
+  const tab = e.target.closest('[data-tab]');
+  if(tab){ state.tab=tab.dataset.tab; render(); return; }
+
+  const rtab = e.target.closest('[data-rtab]');
+  if(rtab){ state.review.tab=rtab.dataset.rtab; render(); return; }
+
+  const chip = e.target.closest('[data-chip]');
+  if(chip){ handleChip(chip.dataset.chip); return; }
+
+  const el = e.target.closest('[data-act]');
+  if(!el) return;
+  const act = el.dataset.act, tid = el.dataset.tid;
+
+  switch(act){
+    case 'show-login': state.loginDismissed=false; renderLogin(); return;
+    case 'demo-login':
+      state.loggedIn=true; state.loginDismissed=false; $('#modal-root').innerHTML='';
+      toast('已登录企业账号，同步到 6 张个人工单'); render(); return;
+    case 'close-login': state.loginDismissed=true; $('#modal-root').innerHTML=''; render(); return;
+    case 'close-modal': closeModal(); return;
+
+    case 'send': sendAgent(); return;
+    case 'new-chat': state.chat=[]; goAgent(); toast('已开启新对话'); return;
+    case 'history': toast('演示原型未接入会话历史', 'ⓘ'); return;
+    case 'back-agent': goAgent(); return;
+    case 'go-bugs': goBugs(); return;
+
+    case 'open': goTicket(tid); return;
+    case 'start': openStartConfirm(tid); return;
+    case 'confirm-start': {
+      const t = ticketById(tid);
+      t.phase='repair'; t.status='修复中';
+      t.progress=['正在启动修复', state.startEnv==='vm'?'云端 VM':'我的电脑'];
+      closeModal();
+      toast(`${t.id} 已交给修复 Agent，正在${state.startEnv==='vm'?'云端 VM':'本地执行器'}开工`);
+      goTicket(t.id); return;
+    }
+
+    case 'toggle-autofix':
+      state.settings.autoFix = !state.settings.autoFix;
+      toast(state.settings.autoFix?'自动修复已开启：已就绪的工单会自动开工':'自动修复已关闭：在途任务不受影响');
+      render(); return;
+    case 'toggle-autofix-modal':
+      state.settings.autoFix = !state.settings.autoFix; openSettings(); return;
+    case 'open-settings': openSettings(); return;
+    case 'pick-env': {
+      state.settings.env = el.dataset.env; openSettings(); return;
+    }
+    case 'pick-start-env': {
+      state.startEnv = el.dataset.env; openStartConfirm(tid); return;
+    }
+    case 'pick-chg-env': {
+      state.review.env = el.dataset.env; openRequestChanges(ticketById('FP-1042')); return;
+    }
+    case 'save-settings':
+      closeModal(); toast('设置已保存'); render(); return;
+
+    case 'sim-analysis': {
+      state.analysis.done = true;
+      toast('初筛完成：复现条件不足，已转为「待补充」');
+      render(); return;
+    }
+    case 'goto-needinfo': {
+      const t = ticketById(tid);
+      t.status='待修复·待补充'; t.phase='needinfo'; t.progress=['缺少复现机型','—'];
+      toast('已转为「待补充」，等待人工补充信息');
+      render(); return;
+    }
+    case 'fill-need': {
+      const v = ($('#need-input')&&$('#need-input').value||'').trim();
+      if(!v){ toast('请先补充复现机型与系统版本','!'); return; }
+      const t = ticketById(tid);
+      if(!state.needinfo) state.needinfo={};
+      state.needinfo[tid]=v;
+      t.status='待修复·已就绪'; t.progress=['复现信息齐全','—'];
+      toast('信息已补充，重新初筛完成 → 已就绪');
+      render(); return;
+    }
+
+    case 'add-opinion': {
+      const t = ticketById(state.ticket);
+      const r = repairOf(t.id);
+      const inp = $('#repair-input');
+      const v = (inp&&inp.value||'').trim();
+      if(!v){ toast('请先写点什么再提交','!'); return; }
+      if(!r.opinions.length && t.id==='FP-1046') r.opinions = OPINIONS['FP-1046'].map(o=>({...o}));
+      r.opinions.push({ who:'林子', human:true, text:v, badge:'已收到 · 下一轮处理', bcls:'queued' });
+      toast('意见已记到当前步骤，Agent 下一轮执行时参考');
+      render(); return;
+    }
+    case 'demo-next-round': {
+      const t = ticketById(state.ticket);
+      const r = repairOf(t.id);
+      r.opinions.forEach(o=>{ if(o.badge==='已收到 · 下一轮处理'){ o.badge='本轮已处理'; o.bcls='done'; } });
+      r.opinions.push({ who:'修复 Agent', human:false, agent:true,
+        text: r.step===0
+          ? '已按你的补充调整方向：不再假设是轮询间隔问题，改为验证网络切换后恢复事件是否真的投递到队列入口。'
+          : '已把上一轮的意见并入本轮修改，验证矩阵里补上了冷启动前已有待同步记录的场景。' });
+      r.step = Math.min(r.step+1, 3);
+      toast(`已进入第 ${r.step+1} 步：${REPAIR_STEPS[r.step]}`);
+      render(); return;
+    }
+
+    case 'anchor-opinion': openAnchorOpinion(el.dataset.anchor); return;
+    case 'save-anchor': {
+      const txt = ($('#anchor-text')&&$('#anchor-text').value||'').trim();
+      if(!txt){ toast('写点意见再保存','!'); return; }
+      const n = state.review.opinions.length + state.review.draft.length + 1;
+      state.review.draft.push({ n:String(n).padStart(2,'0'), kind:el.dataset.anchor, text:txt, meta:`${el.dataset.anchor} · 草稿` });
+      closeModal(); toast('意见已存为草稿，提交返修时生效');
+      render(); return;
+    }
+    case 'edit-opinion': {
+      const i = +el.dataset.idx;
+      const all = [...state.review.opinions, ...state.review.draft];
+      const o = all[i];
+      if(!o) return;
+      openModal(`
+        <div class="modal-head">
+          <div><div class="modal-title">修改意见</div><div class="modal-sub">${esc(o.kind||o.anchor||'意见')} · ${esc(o.meta||'')}</div></div>
+          <button class="modal-close" data-act="close-modal">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="field">
+            <label class="field-label">意见内容</label>
+            <textarea class="textarea" id="edit-text" style="min-height:96px">${esc(o.text)}</textarea>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <span class="muted small">修改后不会立即开工</span>
+          <div class="row" style="gap:10px">
+            <button class="btn btn-default" data-act="close-modal">取消</button>
+            <button class="btn btn-primary" data-act="save-opinion" data-idx="${i}">保存</button>
+          </div>
+        </div>`);
+      return;
+    }
+    case 'save-opinion': {
+      const i = +el.dataset.idx;
+      const v = ($('#edit-text')&&$('#edit-text').value||'').trim();
+      if(!v){ toast('意见不能为空','!'); return; }
+      const linked = state.review.opinions;
+      if(i < linked.length) linked[i].text = v;
+      else if(state.review.draft[i-linked.length]) state.review.draft[i-linked.length].text = v;
+      openRequestChanges(ticketById('FP-1042'));
+      return;
+    }
+    case 'remove-opinion': {
+      const i = +el.dataset.idx;
+      const linked = state.review.opinions;
+      if(i < linked.length){ linked.splice(i,1); }
+      else { state.review.draft.splice(i-linked.length,1); }
+      openRequestChanges(ticketById('FP-1042'));
+      return;
+    }
+    case 'back-to-annotate': closeModal(); state.review.tab='rootcause'; render(); toast('回到页面继续标注'); return;
+
+    case 'request-changes': openRequestChanges(ticketById(tid||'FP-1042')); return;
+    case 'submit-changes': {
+      const txt = ($('#chg-text')&&$('#chg-text').value||'').trim();
+      state.review.chgText = txt;
+      state.review.opinions = [...state.review.opinions, ...state.review.draft.map(o=>({...o}))];
+      const n = state.review.opinions.length;
+      state.review.draft = [];
+      state.review.round = 2;
+      state.review.sha = 'b71d904';
+      state.review.feedback.push({ who:'林子', human:true, text: txt||'按已关联的意见返修。' });
+      closeModal();
+      toast(`返修 Agent 已启动第 2 轮，${n} 条意见已交付`);
+      render(); return;
+    }
+
+    case 'merge': {
+      const t = ticketById(tid);
+      if(state.review.draft.length){ toast('有暂存的返修意见，请先提交或逐条清空返修草稿','!'); return; }
+      openMergeConfirm(t); return;
+    }
+    case 'confirm-merge': {
+      const t = ticketById(tid);
+      state.review.merged = true;
+      t.status='已完成'; t.phase='done'; t.progress=[`PR ${t.pr.num} 已合入 ${t.branch}`,'—'];
+      closeModal();
+      toast(`PR ${t.pr.num} 已合入 ${t.branch}`);
+      render(); return;
+    }
+
+    case 'view-report': toast('演示原型：这里会打开本次运行的测试报告','ⓘ'); return;
+    case 'rerun-ci': toast('已在同一提交上重跑固定用例，不改代码、不开新一轮','↻'); return;
+    case 'view-evidence': toast('演示原型：这里会展开本版本的测试证据','ⓘ'); return;
+    case 'review-history': toast('演示原型：这里会回放本轮修复的 4 个步骤','ⓘ'); return;
+  }
+});
+
+/* ---------- 启动 ---------- */
+render();
+</script>
+</body>
+</html>

@@ -106,7 +106,10 @@ ignore = [
 "src/forgepilot/api/auth/*" = ["S105", "S106", "S107"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["forgepilot"]
+# `tests` 必须显式声明为第一方：否则 ruff 要靠 `src` 路径**推断**它是不是本包，
+# 而推断结果会随检出方式（本地 CRLF 工作树 vs CI 的 LF 检出）而变 ——
+# 于是本地绿、CI 红（isort 分组不一致）。
+known-first-party = ["forgepilot", "tests"]
 
 # ---------------------------------------------------------------------------
 # mypy
