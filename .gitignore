@@ -34,3 +34,7 @@ inst*.log
 
 # CI 复现用临时目录（用 git archive 构造与 CI 相同的检出态）
 .ci-repro*/
+
+# CI 复现用临时目录（用 git archive 构造与 CI 相同的检出态）
+.ci-check/
+.ci-repro/
