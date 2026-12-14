@@ -1,0 +1,174 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_ROOT_USER_ACTION: "ignore"
+  # 锁文件的解析基准时刻；改依赖时必须同步更新此值并重新生成锁文件。
+  # **必须写显式 UTC 时刻**：uv 把裸日期（如 2026-12-14）按**本地时区的当天末尾**
+  # 解析，不同机器时区不同就会解析出不同的版本集合（Windows 在 UTC+8 上比 UTC 少
+  # 8 小时，同一天上传的包会被算进或算掉）—— 那正是锁文件漂移检查误报/漏报的来源。
+  LOCK_EXCLUDE_NEWER: "2026-12-14T00:00:00Z"
+  UV_VERSION: "0.12.24"
+
+jobs:
+  lock:
+    name: 锁文件漂移检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: 重新解析 runtime 锁文件并比对
+        run: |
+          uv pip compile pyproject.toml --generate-hashes --universal \
+            --exclude-newer "$LOCK_EXCLUDE_NEWER" \
+            --index-url https://pypi.org/simple --python-version 3.12 \
+            -o /tmp/requirements.lock
+          diff -u <(grep -vE '^\s*#' requirements.lock) <(grep -vE '^\s*#' /tmp/requirements.lock)
+      - name: 重新解析 dev 锁文件并比对
+        run: |
+          uv pip compile pyproject.toml --extra dev --generate-hashes --universal \
+            --exclude-newer "$LOCK_EXCLUDE_NEWER" \
+            --index-url https://pypi.org/simple --python-version 3.12 \
+            -o /tmp/requirements-dev.lock
+          diff -u <(grep -vE '^\s*#' requirements-dev.lock) <(grep -vE '^\s*#' /tmp/requirements-dev.lock)
+
+  lint:
+    name: ruff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - run: pip install --require-hashes -r requirements-dev.lock
+      - run: pip install --no-deps -e .
+      - run: ruff check .
+      - run: ruff format --check .
+
+  typecheck:
+    name: mypy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - run: pip install --require-hashes -r requirements-dev.lock
+      - run: pip install --no-deps -e .
+      - run: mypy
+
+  migrate:
+    name: 迁移基线
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # services.<id>.image 位置取不到 env 上下文（只支持 github/needs/
+        # strategy/matrix/vars/inputs），必须写字面量，否则整个工作流 0 job 失败。
+        # design §5.6 要求固定 digest；当前是 tag，待能访问 registry 时替换为
+        # postgres@sha256:<digest>（替换命令见 Dockerfile 头部注释）。
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: forgepilot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d forgepilot"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/forgepilot
+      # psql/libpq 不认 SQLAlchemy 的 +asyncpg 驱动后缀，需要单独的 libpq 连接串
+      PG_DSN: postgresql://postgres:postgres@127.0.0.1:5432/forgepilot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - run: pip install --require-hashes -r requirements.lock
+      - run: pip install --no-deps -e .
+      - name: 数据库可达性闸门
+        run: python scripts/check_db.py
+      - name: 空库执行全部迁移
+        run: alembic upgrade head
+      - name: 迁移幂等（再执行一次不报错、不产生重复对象）
+        run: alembic upgrade head
+      - name: 模型与库无漂移
+        run: alembic check
+      - name: 表与分区清单
+        run: |
+          psql "$PG_DSN" -c "\dt public.*" -c "\d+ outbox_events"
+
+  test:
+    name: pytest
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: forgepilot_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d forgepilot_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/forgepilot_test
+      # 仅测试用；生产密钥来自 KMS，绝不入库（design §5.2）
+      FORGEPILOT_TOKEN_SECRET: ci-test-secret-not-a-real-key
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - run: pip install --require-hashes -r requirements-dev.lock
+      - run: pip install --no-deps -e .
+      - name: 数据库可达性闸门（库不可达时用例会 skip，此步防止假通过）
+        run: python scripts/check_db.py
+      - run: pytest --cov=forgepilot --cov-report=term-missing --cov-report=xml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.xml
+          if-no-files-found: ignore
+
+  audit:
+    name: pip-audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - run: pip install --require-hashes -r requirements-dev.lock
+      # pip-audit 无严重级别过滤，任一漏洞即非零退出；严于「CVSS ≥ 7.0 条目数 = 0」
+      - run: pip-audit --require-hashes -r requirements.lock
+      - run: pip-audit --require-hashes -r requirements-dev.lock

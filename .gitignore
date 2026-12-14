@@ -27,3 +27,7 @@ inst*.log
 
 # Superpowers 执行账本与临时产物（每次会话都会变，不入库）
 .superpowers/
+
+# 个人学习资料与 Office 临时文件（与本项目无关，不入库）
+*.docx
+~$*.docx

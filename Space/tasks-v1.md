@@ -7,10 +7,10 @@
 | 项 | 内容 |
 |---|---|
 | 项目名称 | **ForgePilot 后端** |
-| 关联文档 | 上游 [`Space/proposal-v1.md`](./proposal-v1.md) **v1.3**（What）· [`Space/design.md`](./design.md) **v1.1**（How）· 规范 [`Space/sdd-template.md`](./sdd-template.md) |
+| 关联文档 | 上游 [`Space/proposal-v1.md`](./proposal-v1.md) **v1.6**（What）· [`Space/design.md`](./design.md) **v1.3**（How）· 规范 [`Space/sdd-template.md`](./sdd-template.md) |
 | 任务总数 | **40 个任务**，切分为 **11 个批次（波次）** |
 | 覆盖范围 | M1~M10 全部模块 · AC-01~AC-17 · PERF-01~PERF-10 · EDGE-01~EDGE-26 · X1~X13 红线巡检 |
-| 产出形态 | Python monorepo（`src/forgepilot/{api,domain,orchestration,host,adapters}`）+ PostgreSQL + 对象存储 + Cordis 插件容器 |
+| 产出形态 | Python monorepo（`src/forgepilot/{api,domain,orchestration,host,adapters}`）+ PostgreSQL + 对象存储 + **pi-agent-core 运行时**（外部 pip 包）+ 自研工具插件容器 |
 | 前端 | `web/`（React 19 + TypeScript + Vite）。design D5 原定「本期不交付」，现按要求提前实现；后端查询接口族（Task 12）已落地，前端**已能接真后端**（仍保留「后端不可达时回退本地假数据」的兜底） |
 | 上游状态 | proposal §5.2 **B3~B6 尚未拍板**；本文件按 §附「未决决策对任务的影响」中的默认假设推进，假设变更只需改对应任务的「追溯」行 |
 | 下游产出 | 实现完成后逐条勾验本文件的验收标准；全绿才算 Done（sdd-template §9「Done → 回写」） |
@@ -35,8 +35,11 @@
 | A-B4 | 标注集按 **100 张**（AC-09 口径）构造，2 人标注 + 1 人仲裁 | Task 39 | 样本量变化只改数据集，不改评测脚本 |
 | A-B5 | TAPD 状态枚举按 proposal §2.3.7 的 6 值实现，**未知值落入冲突分支** | Task 9、Task 36 | 映射表补值，只改映射表 |
 | A-B6 | 不锁排期，按批次顺序推进 | 全部 | 不影响任务拆分 |
-| A-A1/A2 | Git / VM 写成可插拔适配器，只实现**测试替身 + 协议** | Task 3、Task 29 | 换适配器实现，不动任务边界 |
-| A-A6 | **Cordis 无公开发布源**：PyPI `cordis` 仅 0.0.0 空壳占位（1.8KB、无摘要无仓库），`cordis-project/cordis` 与 `nonebot/cordis` 均 404 → 需在 Task 21 前确认内网源，或指定替代插件容器 | Task 21 | 只换插件容器实现，不动任务边界；ADR-002 的选项段需回填 |
+| A-A1 | Git 平台写成可插拔适配器，只实现**测试替身 + 协议** | Task 3、Task 29 | 换适配器实现，不动任务边界 |
+| A-A2 | **执行环境已定（2026-12-14，决策 D16）**：**v1 不提供云端 VM**，执行环境只有**单台已授权本地开发设备**，修复并发 ≤ 1，代码不出内网；云端 VM 池与生命周期编排推 v2（X14） | Task 18、T19、T38 | v2 再议 |
+| A-A8 | **代码检索已定（2026-12-14，决策 D17）**：**v1 = git 版**（跨分支 `git grep` / `git log -S` + 本地改动叠加 + 按需读取），检索范围**仅目标仓**；远端索引服务与跨仓检索推 v2（X15） | Task 21、T24 | v2 再议 |
+| A-A9 | **远程模型供应商与档位未定**（design §9.3 D-10）→ 做成配置项（供应商 base_url + model id + 档位参数 + 单价 + 配额），只实现**测试替身 + 真实 HTTP 适配** | Task 16、T17、T39 | 换成真实供应商只改配置 |
+| A-A6 | **Agent 运行时已定稿为 `pi-agent-core`**（D-7，2026-12-14）：Cordis 是 TypeScript 框架、Python 侧不可用（PyPI 的 `cordis` 是无关的 0.0.0 占位包），且 Cordis 在 Pi 生态中本非必需件 → 采用 `pi-py-agent-core==0.85.1`（纯 Python 复刻），**Cordis 出局、不跨语言桥、模型入口不外移** | Task 21、T22、T24 | 已定，design ADR-002 / §9.3 D-7 为准 |
 
 ## 实现中发现、需回填上游文档的偏差
 
@@ -62,12 +65,13 @@
 | **D-12** | **新增错误码 `REVIEW_OPINION_REQUIRED`（422）** —— `request_changes` 的前置意见不存在时返回。design §3.1.7 的错误码表里没有这一项（表里有 `PENDING_REVIEW_OPINIONS`，但那是「有暂存意见不许合入」，语义相反） | Task 13 | design §3.1.7 错误码表 | 错误码表补一行 |
 | **D-13** | **错误体统一为 design §3.1.6 的 `{error: {code, message, details, trace_id}}`** —— 此前接入层用 FastAPI 默认的 `{"detail": ...}`，与设计规定的形状并存。前端按 `error.code` 分支处理，两套形状会让错误码丢失（「未知命令」只能显示成「请求失败（HTTP 400）」）。新增 `api/errors.py` 统一收口：领域异常按异常自带的错误码，HTTP 异常按状态码映射，`RequestValidationError` 映射为 `400 INVALID_PARAM`（design §3.1.7 里 INVALID_PARAM 是 400，不是 Pydantic 默认的 422） | Task 13 | design §3.1.6 错误响应一行 | 接入层错误形状统一 |
 | **D-14** | **抢占必须同时看租约** —— `FOR UPDATE SKIP LOCKED` 只在并发事务**期间**生效，提交之后另一个调度器照样能抢到同一批行。因此 claim 除了 SKIP LOCKED，还必须过滤「没有活租约」（`locked_until IS NULL OR locked_until <= now`）| Task 18 | design §4.4 队列索引一行 | 抢占用例补一条 |
-| **D-15** | **Cordis 换成自研插件容器** —— ADR-002 原定用 Cordis 作插件容器，但 Cordis 没有公开发布源（前置假设 A-A6 允许「指定替代插件容器」）。本容器**直接实现同一套插件模型**（注册 / 生命周期 / 能力隔离），语义不变，只换实现；插件清单仍是 §3.5.2 冻结的 5 项 | Task 21 | design ADR-002 选项段 | ADR-002 的选项段需回填 |
+| **D-15** | **Cordis 换成自研插件容器** —— ADR-002 原定用 Cordis 作插件容器。**v1.3 更正理由**：不是"Cordis 没有公开发布源"，而是**Cordis 本身就是 TypeScript 框架**，Python 侧不可用（PyPI 的 `cordis` 只是无关的 0.0.0 占位包）；且 Cordis 在 Pi 生态中本就不是必需件（上游 `earendil-works/pi` 不用它）。本容器**直接实现同一套插件模型**（注册 / 生命周期 / 能力隔离），语义不变，只换实现；插件清单仍是 §3.5.2 冻结的 5 项 | Task 21 | design ADR-002 选项段 | **已回填**（v1.3 重写 ADR-002） |
 | **D-16** | **审计落库此前从未接线** —— design §5.5 要求「访问越权资源的尝试必记」，`common/audit.py` 的 `AuditWriter` / `audit_denied` 自 Task 7 起就存在，但全仓**没有任何调用点**，`audit_logs` 表一条都没写过。已接到命令接口：越权（401/403）在**独立事务**里写审计 —— 命令失败时它所在的事务已回滚，审计若跟着同一事务写就会一起被回滚，越权尝试反而查不到 | Task 15 | design §5.5 一行 | 补「审计写独立事务」 |
 | **D-17** | **在职判定原先只覆盖能力判定，覆盖不到负责人身份判定** —— `submit_missing_info` / `re_triage` 的发起人是「该单负责人」，判定只比 ID、不看账号状态，因此**已离职的负责人仍能改单**（违反 EDGE-17「离职后权限实时重算」）。已在命令授权入口补在职判定，对全部 5 个命令统一生效 | Task 15 | design §3.1.2 在职一行 | 补「负责人身份判定也要看在职」 |
 | **D-18** | **`tickets` 表补 `must_pass_case_ids` 列**（JSONB，存必跑用例 id 数组）—— proposal A9 要求「`must_pass` 用例集由**每单绑定**（随工单存储，变更需走评审）」，design §4.2.1 的 `tickets` 列定义里没有这一列。已用迁移 0007 补齐；空数组表示「还没绑定」，首次验证时按模块映射写入 | Task 25 | design §4.2.1 tickets 列定义 | 补一列 |
 | **D-19** | **新增错误码 `PR_NOT_FOUND`（404）** —— 按 PR id 取数时 PR 不存在。design §3.1.7 错误码表原无此项（与 D-2 / D-12 同性质） | Task 29 | design §3.1.7 错误码表 | 错误码表补一行 |
 | **D-20** | **合入闸门的 PR 选择口径改为「当前未合入 PR」** —— 原实现取「最新一条 PR」（任何状态），于是「历史 PR 已关闭、最新一条仍 open」时会拿错对象；EDGE-22 要求「以当前未合入 PR 为交付物，历史 PR 归档保留且不参与合入决策」。现与 `domain/delivery/pr.py` 的交付物口径**同源**（`DELIVERABLE_STATES`） | Task 29 | design §3.2.3 第 4 条 | 闸门第 4 条改为「PR 存在且未外部合入」 |
+| **D-30** | **适配器清单从 6 个减到 4 个** —— 决策 D16 / 红线 X14 定稿「v1 不提供云端 VM」后，`adapters/vm.py` 失去消费者（做一个没人调的适配器只是死代码），云端 VM 适配器推 v2；同时**模型适配器从 Task 3 移到 Task 16**（`adapters/pl_ai.py`）—— 按 ADR-003「模型入口不外移」，模型适配器必须**唯一**，拆成通用 `model.py` + `pl_ai.py` 两个只会让人问「这俩什么关系」。故 Task 3 的验收标准由「6 适配器 × 4 注入模式」改为「**4 适配器 × 4 注入模式**」 | Task 3 / Task 16 | design §3.5.1 · §8.2 错误矩阵 · ADR-009；proposal §2.4 外部调用 | **已回填**（v1.3） |
 | **D-21** | **「合入」有两条路径并存** —— design §4.6 的转换表把 `merge` 命令定义为直接落到「已完成」，而 §1.4.3 要求「合入**成功后**才落状态」。T30 按 spec 的输出路径实现了 PR 级**异步受理**入口（`POST /prs/{id}/merge`）：受理即返回凭据，合入失败**不**置工单为已完成且可重试。`merge` 命令仍是「状态级」快捷路径（会直接落「已完成」）。统一两者需要改冻结的转换表（§4.6），不在 T30 的范围内 | Task 30 | design §4.6 转换表 | 转换表要补「合入中」中间态 |
 | **D-22** | **X4 红线巡检的口径细化** —— 原判据是「`merge_pull_request` 无任何调用方」；有了合入执行器之后改为「合入调用只允许出现在 `domain/delivery/merge.py`（由人受理后执行），后台模块（workers / host / orchestration）一律不允许」 | Task 30 / Task 35 | design §7.4 红线巡检 | 巡检规则加「后台模块」这一档 |
 | **D-23** | **新增错误码 `INVALID_MERGE_STATE`（409）** —— 合入子状态机的非法流转 | Task 30 | design §3.1.7 错误码表 | 错误码表补一行 |
@@ -87,15 +91,15 @@
 > - **更新时机**：每个任务收尾时更新一次；批次收口时更新上方统计行与里程碑表。
 > - **完成日期**填实际完成日（`YYYY-MM-DD`），用于回算批次耗时。
 
-**当前进度：0 / 40 完成 · 0 / 7 里程碑收口**
+**当前进度：1 / 40 完成 · 0 / 7 里程碑收口**
 
 ### 逐任务进度
 
 | ☐ | # | 任务 | 批次 | 状态 | 完成日期 | 备注 |
 |---|---|---|---|---|---|---|
-| ☐ | 1 | 创建 monorepo 骨架与依赖基线 | L0 | 待开始 |  | |
-| ☐ | 2 | 创建数据库 schema 与迁移基线 | L1 | 待开始 |  | 2 处 PG 分区约束偏差待回填 design |
-| ☐ | 3 | 实现适配器层基类与故障注入机制 | L2 | 待开始 |  | 熔断失败率规则加了最小样本数（design 未规定） |
+| ☑ | 1 | 创建 monorepo 骨架与依赖基线 | L0 | 已完成 | 2026-12-14 | 6 条验收标准全过；新增 `pi-py-agent-core==0.85.1`（连带引入 openai/anthropic SDK，D-C2 需重评） |
+| ☐ | 2 | 创建数据库 schema 与迁移基线 | L1 | 进行中 |  | 4/8 条验收标准已过（离线验）；**空库实跑 / 幂等 / UTC / CI 四条待数据库到位**；表数 15→20 已更正；X14 已落到数据层 |
+| ☑ | 3 | 实现适配器层基类与故障注入机制 | L2 | 已完成 | 2026-12-14 | 7 条验收标准全过（57 个用例）；**v1 适配器 = 4 个**（云端 VM → v2 / 模型归 T16） |
 | ☐ | 4 | 实现工单状态机转换表与统一执行器 | L2 | 待开始 |  |  |
 | ☐ | 5 | 实现幂等键登记与请求中间件 | L2 | 待开始 |  |  |
 | ☐ | 6 | 实现 SSO 认证与动作能力判定 | L2 | 待开始 |  |  |
@@ -107,10 +111,10 @@
 | ☐ | 34 | 实现可观测性与健康检查 | L3 | 待开始 |  |  |
 | ☐ | 10 | 实现工单投影仓储与事件发布 | L4 | 待开始 |  |  |
 | ☐ | 17 | 实现初筛服务与就绪判定 | L4 | 待开始 |  |  |
-| ☐ | 21 | 实现 Cordis 插件容器与工具插件装配 | L4 | 待开始 |  |  |
+| ☐ | 21 | 实现工具插件容器与 pi-agent-core 装配 | L4 | 待开始 |  |  |
 | ☐ | 11 | 实现 outbox 投递 worker 与消费端幂等去重 | L5 | 待开始 |  |  |
 | ☐ | 12 | 实现工单与任务查询接口族 | L5 | 待开始 |  |  |
-| ☐ | 22 | 实现 Harness 的上下文、预算与停止条件 | L5 | 待开始 |  |  |
+| ☐ | 22 | 实现 Harness 的预算、停止条件与验收扫描 | L5 | 待开始 |  |  |
 | ☐ | 36 | 实现 TAPD 状态对账作业 | L5 | 待开始 |  |  |
 | ☐ | 39 | 实现初筛标注集评测流水线 | L5 | 待开始 |  |  |
 | ☐ | 13 | 实现工单命令集接口 | L6 | 待开始 |  |  |
@@ -119,7 +123,7 @@
 | ☐ | 33 | 实现通知投递与告警分级 | L6 | 待开始 |  |  |
 | ☐ | 14 | 实现合入闸门的 5 条拒绝校验 | L7 | 待开始 |  |  |
 | ☐ | 18 | 实现任务队列与抢占式调度器 | L7 | 待开始 |  |  |
-| ☐ | 24 | 实现 Agent Loop 四步与意见消费 | L7 | 待开始 |  |  |
+| ☐ | 24 | 装配 Agent Loop 运行时与意见消费 | L7 | 待开始 |  |  |
 | ☐ | 31 | 实现 Super Agent 会话协调与意图确认 | L7 | 待开始 |  |  |
 | ☐ | 15 | 实现权限越权矩阵自动化测试 | L8 | 待开始 |  |  |
 | ☐ | 19 | 实现执行环境注册、分配与不可用降级 | L8 | 待开始 |  |  |
@@ -142,7 +146,7 @@
 | ☐ | **M2 领域内核齐备** | L2 | 适配器可注入故障、状态机唯一写入口成立、幂等与鉴权可用、意见与产物可存可查 |
 | ☐ | **M3 数据进得来、模型调得动** | L3~L4 | TAPD 同步产出投影、初筛能出四要素结论、插件容器启动 |
 | ☐ | **M4 同步→初筛→可开工闭环** | L5~L6 | 事件投递 P95 < 10s、只读接口 P95 < 800ms、命令集 5 条命令可执行、页面直达可用 |
-| ☐ | **M5 全链路打通** | L7~L8 | Agent 四步跑通、调度互斥可证、merge 5 条拒绝 100% 生效、越权矩阵全绿、CI 门禁可拦 |
+| ☐ | **M5 全链路打通** | L7~L8 | Agent 循环跑通（步骤序列可回放）、调度互斥可证、merge 5 条拒绝 100% 生效、越权矩阵全绿、CI 门禁可拦 |
 | ☐ | **M6 交付闭环** | L9 | 证据包逐字节不可变、仅重跑验证无写操作、合入子状态机全分支可证 |
 | ☐ | **M7 验收收口（Done）** | L10 | EDGE-01~26 全绿、PERF-01~10 达标或明确阻塞、AC-01~17 全覆盖、G1~G7 反向验证通过 |
 
@@ -184,7 +188,17 @@
 
 验收方式: 自动化（`tests/test_bootstrap.py` + CI job）
 
-实施记录（2026-12-10）:
+实施记录（2026-12-14）:
+- **解释器 Python 3.12.14**（uv 管理）。本机默认 3.10 不满足 ADR-001 的 ≥3.11 → `uv venv --python 3.12 --seed .venv-verify`（已 gitignore）
+- **依赖基线**：`requirements.lock`（runtime **60 包**）/ `requirements-dev.lock`（dev **99 包**），由 `uv pip compile --generate-hashes --universal --exclude-newer 2026-12-14T00:00:00Z --python-version 3.12` 生成。**解析基准必须写显式 UTC 时刻**（沿用上一轮教训：裸日期按本地时区末尾解析，Windows 与 Linux 会解析出不同的版本集合）
+- **新增依赖 `pi-py-agent-core==0.85.1`**（决策 D7）：**精确锁版本，不写区间** —— 该包已归档，版本漂移会让行为不可复现。⚠️ **连带引入 `pi-py-ai` → `openai` / `anthropic` 两个 SDK**：我们此前"不引 pi-py-ai 的 provider 实现"的取舍因此**自动变成"白拿实现"**，ADR-003 的 **D-C2 待拍板项需要重新评估**
+- **锁文件漂移检查本地复现通过**：用与 CI 完全相同的命令重新解析后 `diff` 无差异（runtime + dev 两份）
+- **pip-audit**：两份锁文件均 `No known vulnerabilities found`（pip-audit 无严重级别过滤，零漏洞严于「高危 = 0」）
+- **CI 5 个 job**：锁文件漂移 / ruff / mypy / pytest / pip-audit。上一轮的 `migrate` / `authz-matrix` / `web` 三个 job **暂不启用** —— 它们分别依赖 Task 2 的迁移与数据库、Task 15 的越权矩阵，以及本轮不交付的前端
+- **`tests/test_bootstrap.py` 20 个用例全绿**，并新增两条针对 D-7 的断言：锁文件与 pyproject 都必须**精确**锁定 `pi-py-agent-core==0.85.1`，且 `pi_agent_core` 可导入
+- **已知环境问题（非仓库问题）**：本机 pip 配置了腾讯云镜像，该镜像不返回 PEP 691 JSON，pip 26 会报 `Could not find a version that satisfies the requirement` → 本地安装需带 `--index-url https://pypi.org/simple`（CI 走 pypi.org 默认源，不受影响）；**锁文件生成同样必须显式 `--index-url https://pypi.org/simple`**，否则锁出的版本集合与 CI 不一致
+
+上一轮教训（2026-12-10 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 解释器 **Python 3.12.14**（本机默认 3.10 不满足 ADR-001 的 ≥3.11，已用 uv 管理的 3.12）
 - 锁文件：`requirements.lock`（46 包）+ `requirements-dev.lock`（85 包），由 `uv pip compile --generate-hashes --exclude-newer 2026-12-10` 生成；干净 venv 内 `pip install --require-hashes` exit=0
 - **`pytest` 下限锁到 9.0**：8.4.2 存在 PYSEC-2026-1845，pip-audit 实测命中；同步升到 pytest-asyncio 1.5 / pytest-cov 7.1
@@ -205,20 +219,31 @@
 
 依赖: Task 1
 
-追溯: design §4.2（12 张表）· §4.4（索引）· ADR-004
+追溯: design §4.2（14 张业务表）· §4.4（索引）· ADR-004 · X14
 
 验收标准:
-- [x] 空库执行全部迁移后，design §4.2 定义的 15 张表全部存在（tickets / ticket_rounds / tasks / opinions / verification_results / evidence_packages / prs / idempotency_keys / outbox_events / execution_envs / audit_logs / notification_deliveries / principals / experience_entries + 迁移版本表）
-- [x] 迁移连续执行两次无报错、无重复对象（幂等）
-- [x] design §4.4 列出的索引全部存在，含 `tickets` 上的 `UNIQUE(ticket_no)`、`ticket_rounds` 上的 `UNIQUE(ticket_id, round_no)`、`verification_results` 与 `evidence_packages` 上的 `UNIQUE(ticket_id, round_no)`
-- [x] `tasks` 表存在部分唯一索引 `UNIQUE(ticket_id) WHERE status IN ('执行中','排队中','准备环境','验证中')`
-- [x] `outbox_events` 与 `audit_logs` 按 `created_at` 建立月度范围分区
-- [x] 所有时间列类型为 `timestamptz` 且存储值为 UTC
-- [x] CI 中对空库自动执行迁移并通过
+- [ ] 空库执行全部迁移后，迁移链定义的 **20 张表**全部存在（design §4.2 的 14 张业务表 + 迁移版本表 + 实现需要才补的 5 张：`processed_events`(D-9) / `notifications`(T33) / `reconcile_runs`·`reconcile_conflicts`(T36) / `agent_sessions`(D-28)）
+- [ ] 迁移连续执行两次无报错、无重复对象（幂等）
+- [x] design §4.4 列出的索引全部存在，含 `tickets` 上的 `UNIQUE(ticket_no)`、`ticket_rounds` 上的 `UNIQUE(ticket_id, round_no)`、`verification_results` 与 `evidence_packages` 上的 `UNIQUE(ticket_id, round_no)` —— **离线 DDL 已验**，活库复核待数据库到位
+- [x] `tasks` 表存在部分唯一索引 `UNIQUE(ticket_id) WHERE status IN ('执行中','排队中','准备环境','验证中')` —— **离线 DDL 已验**
+- [x] `outbox_events` 与 `audit_logs` 按 `created_at` 建立月度范围分区 —— **离线 DDL 已验**（`PARTITION BY RANGE (created_at)` + 月度分区维护函数 + 默认分区兜底）
+- [ ] 所有时间列类型为 `timestamptz` 且存储值为 UTC —— **类型离线已验，UTC 存储值待活库验**
+- [x] **红线 X14 在数据层生效**：`execution_envs.type` 与 `tasks.env_type` 的 CHECK 约束**不接受 `'vm'`**（v1 不提供云端 VM），判据可机械检测
+- [ ] CI 中对空库自动执行迁移并通过
 
-验收方式: 自动化（`tests/test_migrations.py`）
+验收方式: 自动化（`tests/test_migrations.py` 活库 + `tests/test_migrations_offline.py` 离线）
 
-实施记录（2026-12-10）:
+实施记录（2026-12-14）:
+- **产出**：`migrations/`（基线 + 0002~0008 共 8 个迁移）· `src/forgepilot/adapters/db/{base,models,session}.py` · `tests/fixtures/db.py` + `tests/conftest.py` · `scripts/check_db.py`（CI 库可达性闸门，防「库不可达 → 用例 skip → 全绿假通过」）· `alembic.ini`
+- **验收拆成两层（本轮新增的机制）**：`tests/test_migrations_offline.py`（**不需要数据库** —— 用 `alembic upgrade head --sql` 离线生成 DDL 后断言表清单 / 唯一约束 / 部分唯一索引 / 分区声明 / 时间列类型 / X14 约束，12 个用例）· `tests/test_migrations.py`（需要活库：空库实跑、幂等、数据层唯一性生效、月度分区函数真能建出新区间、UTC 存储值）。**理由**：迁移链是全项目最广的下游（8 个任务依赖它），而 CI 的数据库服务并非每个 job 都有 —— 把「迁移产物长什么样」与「PG 接受并按预期工作」分开断言，前者**没有数据库也能拦住 schema 漂移**
+- **表数从 15 修正为 20**：上一轮验收标准写「15 张表」，实际是 19 张业务表 + 迁移版本表 —— 其中 5 张是「实现需要才补」的（`processed_events` D-9 / `notifications` T33 / `reconcile_runs`·`reconcile_conflicts` T36 / `agent_sessions` D-28）。本轮把验收标准改成写全 20 张并逐张列出，**避免「多出来的那几张算不算数」含糊**
+- **红线 X14 落到数据层（本轮新增）**：`execution_envs.type` 与 `tasks.env_type` 的 CHECK 约束收紧为**只允许 `'local'`**（原为 `('vm','local')`）。这样 X14「`execution_envs` 出现 `type = vm` 的行即越界」**可机械检测**，而不是靠代码评审记得别写。活库侧另配正反两个用例（写 `vm` 必须失败、写 `local` 必须成功）
+- **PG 硬约束两处**（上一轮已踩，本轮沿用）：① 分区表的主键必须包含全部分区键 → `outbox_events`/`audit_logs` 的主键是 `(id, created_at)`，`outbox_events.event_id` 的唯一性降级为 `(event_id, created_at)`（全局唯一由生产端 uuid4 + 消费端去重保证）② Alembic 不识别 PG 声明式分区，autogenerate 会把分区子表当多余表 → `migrations/env.py` 的 `include_object` 过滤分区子表
+- **两处 PG 陷阱的离线可验化**：分区维护函数 `ensure_month_partition` 先把默认分区里落在该区间的行挪走再建分区（否则 PG 因默认分区约束冲突拒绝建分区）；Alembic 离线模式把 SQL 写到 `config.output_buffer`（**不是** `config.stdout`，也不是返回值）—— 两者都踩过
+- **本地实测**：离线 12 个用例全绿；全量 `pytest` **32 passed / 29 skipped**（29 个是活库用例，等数据库到位）；`ruff check` + `ruff format --check` + `mypy`（17 files）全绿
+- **⚠️ 未完成**：4 条验收标准待活库复核（空库实跑 / 迁移幂等 / UTC 存储值 / CI 通过）。CI 已配好 `migrate` 与 `test` 两个带 `postgres:16` 服务的 job，**不依赖本地数据库** —— 推送后 CI 会自己验这四条
+
+上一轮教训（2026-12-10 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 迁移由 `alembic revision --autogenerate` 生成后手工补充分区部分，避免与模型漂移
 - **两处与 design §4.2 的偏差（PG 硬约束，需回填 design）**：
   ① PostgreSQL 要求分区表的唯一/主键约束**必须包含全部分区键**，故 `outbox_events` / `audit_logs` 的主键是 `(id, created_at)` 而非单列 `id`；`outbox_events.event_id` 的唯一性降级为 `(event_id, created_at)`，全局唯一改由生产端 uuid4 + 消费端去重保证（Task 10）
@@ -233,28 +258,42 @@
 
 ## Task 3: 实现适配器层基类与故障注入机制
 
-描述: 实现 design §3.5.1 的 Adapter 协议与基类，统一提供超时、重试、熔断、故障注入与指标，让六类外部依赖各自实现该协议。
+描述: 实现 design §3.5.1 的 Adapter 协议与基类，统一提供超时、重试、熔断、故障注入与指标，让 v1 的外部依赖各自实现该协议。
 
 输入: Task 2 schema · design.md §3.5.1 适配器协议 / §8.1~§8.4 错误分类与熔断
 
-输出: `src/forgepilot/adapters/base.py` · `src/forgepilot/adapters/{tapd,git,ci,model,vm,local_device}.py`
+输出: `src/forgepilot/adapters/{base,errors,circuit,fault,metrics,transport}.py` · `src/forgepilot/adapters/{tapd,git,ci,local_device}` · `src/forgepilot/common/redact.py`
 
 依赖: Task 2
 
-追溯: ADR-009 · design §8.2 错误处理矩阵 · proposal AC-08 / EDGE-01~05
+追溯: ADR-009 · design §8.2 错误处理矩阵 · proposal AC-08 / EDGE-01~05 · X14
 
 验收标准:
-- [x] 六个适配器均实现 `Adapter` 协议（`call` / `health`），`call` 为 async
+- [x] **四个**适配器均实现 `Adapter` 协议（`call` / `health`），`call` 为 async —— `tapd` / `git` / `ci` / `local_device`
 - [x] 每个适配器可被 `FAULT_INJECTION=adapters.<name>:<mode>` 命中，支持 `unavailable` / `timeout` / `bad_data` / `slow` 四种模式
 - [x] 熔断在连续 5 次失败后打开；打开期间快速失败并抛 `DEPENDENCY_UNAVAILABLE`；30s 后放 1 个探测请求；探测连续成功 2 次后关闭
 - [x] 重试为指数退避 1s → 2s → 4s 且带 ±20% 抖动，单次适配器调用最多重试 3 次
 - [x] 每次适配器调用都记录 `adapter` 与 `circuit_state` 指标，日志中不含明文凭据
-- [x] 参数化测试覆盖「6 适配器 × 4 注入模式」，每种组合都在重试上限内以预期异常终止
+- [x] 参数化测试覆盖「**4** 适配器 × 4 注入模式」，每种组合都在重试上限内以预期异常终止
 - [x] 故障注入只经环境变量生效，**被测代码中不出现任何为测试而存在的分支**
 
 验收方式: 自动化（`tests/adapters/test_base.py`，参数化）
 
-实施记录（2026-12-10）:
+> **v1 适配器清单为什么是 4 个而不是 6 个**（决策 D16 / 红线 X14 / ADR-003）：
+> - **云端 VM 适配器不做** —— v1 不提供云端 VM（X14），做一个没有消费者的适配器只是死代码；
+> - **模型适配器归 Task 16**（`forgepilot.adapters.pl_ai`）—— 按 ADR-003「模型入口不外移」，它必须是**唯一**的模型适配器；拆成两个（一个通用 `model.py` + 一个 `pl_ai.py`）只会让人问"这俩什么关系"。
+
+实施记录（2026-12-14）:
+- **文件**：`adapters/{base,errors,circuit,fault,metrics,transport}.py` + `adapters/{tapd,git,ci,local_device}` + `common/redact.py`；测试 `tests/adapters/{test_base,test_circuit,test_fault}.py` 共 **57 个用例全绿**
+- **错误分类落成「类型」而不是异常文本**：E1~E7 各自对应一个异常类，`retryable` 是**类属性** —— design §8.3「E4/E5/E7 一律不重试」因此可被静态断言，而不是靠 grep 异常消息
+- **熔断失败率规则加了最小样本数（10）**：1 次失败 / 1 次请求的失败率是 100%，若直接生效则「连续 5 次失败」这条规则**永不被触发**。design §8.4 未规定样本数，这是实现选择，已在代码注释中标注
+- **重试以幂等为前提**（design §8.3）：请求没有幂等键时失败后直接抛出、**不自动重试**，避免重复副作用。用例 `test_non_idempotent_request_is_not_retried` 固化这条
+- **本地执行设备不熔断**（design §8.2 该行熔断列为「—」）：不可用的正确表现是「转环境不可用、可改派/等待恢复」，不是「熔断后快速失败」
+- **供应商端点路径做成可覆盖的 `base_path`**（proposal A1：Git 平台未定），换供应商是改配置不是改代码
+- **凭据脱敏收敛到 `common/redact.py`**：日志与指标里不出现明文凭据（design §5.2）
+- **红线 X14 的机械检测**：适配器层不出现 `vm` 相关代码（`grep` 判定），与 Task 2 的数据库 CHECK 约束形成双保险
+
+上一轮教训（2026-12-10 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`adapters/{base,errors,circuit,fault,metrics,transport}.py` + 六个适配器 + `common/redact.py`（脱敏，Task 7 会复用扩展）
 - 错误分类落成**类型**而非异常文本：E1~E7 各自对应一个异常类，`retryable` 是类属性 —— design §8.3「E4/E5/E7 一律不重试」因此可被静态断言
 - **熔断失败率规则加了最小样本数（10）**：1 次失败 / 1 次请求的失败率是 100%，若直接生效则「连续 5 次失败」这条规则永不被触发。design §8.4 未规定样本数，这是实现选择，已在代码注释中标注
@@ -280,16 +319,16 @@
 追溯: ADR-011 · design §4.6 · proposal INV-1 / D12 / AC-02
 
 验收标准:
-- [x] `TRANSITIONS` 常量集中声明全部合法流转，覆盖 design §4.6 的 7 个工单状态与 5 个命令
-- [x] 执行器对未命中组合返回 `409 TICKET_STATE_INVALID`，且 `details.allowed_commands` 列出当前状态允许的命令
-- [x] 命中时「落状态 + 写 `outbox_events`（`ticket.status_changed`）」在**同一事务**内完成
-- [x] 执行器是全库唯一写 `tickets.status` 的位置（由 Task 35 的静态扫描判定）
-- [x] 单元测试覆盖「7 状态 × 5 命令 = 35 种组合」，命中集合与 design §4.6 转换表完全一致
-- [x] 状态写入使用乐观锁（`version` 字段）；版本冲突返回 409，不静默覆盖
+- [ ] `TRANSITIONS` 常量集中声明全部合法流转，覆盖 design §4.6 的 7 个工单状态与 5 个命令
+- [ ] 执行器对未命中组合返回 `409 TICKET_STATE_INVALID`，且 `details.allowed_commands` 列出当前状态允许的命令
+- [ ] 命中时「落状态 + 写 `outbox_events`（`ticket.status_changed`）」在**同一事务**内完成
+- [ ] 执行器是全库唯一写 `tickets.status` 的位置（由 Task 35 的静态扫描判定）
+- [ ] 单元测试覆盖「7 状态 × 5 命令 = 35 种组合」，命中集合与 design §4.6 转换表完全一致
+- [ ] 状态写入使用乐观锁（`version` 字段）；版本冲突返回 409，不静默覆盖
 
 验收方式: 自动化（`tests/domain/test_state_machine.py`）
 
-实施记录（2026-12-10）:
+上一轮教训（2026-12-10 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`domain/tickets/transitions.py`（转换表）、`domain/tickets/state_machine.py`（执行器）、`domain/errors.py`（领域错误与错误码）
 - **转换表补全为 35 项**（7 状态 × 5 命令全覆盖，非法组合显式标记 `to_status=None`），不只是列出合法的 6 条 —— 补全后新增状态或命令时漏掉的组合会以「缺项」暴露，而不是静默落到「未命中」
 - design §4.6 原表里 `("分析中", "submit_missing_info", None)` 是**显式标记的非合法条目**，因此合法组合是 6 条而非 7 条；测试直接拿 design 的 6 条做对照，不用实现自身当 oracle
@@ -316,19 +355,19 @@
 追溯: ADR-012 · proposal INV-6 / AC-12
 
 验收标准:
-- [x] 同一 `(key, endpoint)` 重复提交返回与首次**逐字节相同**的响应体
-- [x] 同一 key 配不同请求体时返回 `409 IDEMPOTENCY_KEY_CONFLICT`
-- [x] 并发提交同一 key 的 10 个请求中，只有 1 个产生副作用，其余 9 个返回同一结果
-- [x] 幂等记录同时保存请求指纹、首次资源 ID 与响应快照三列
-- [x] 任何 `POST` 写接口在缺少幂等键时返回 400
-- [x] 幂等记录保留 7 天后清理，不无限增长
+- [ ] 同一 `(key, endpoint)` 重复提交返回与首次**逐字节相同**的响应体
+- [ ] 同一 key 配不同请求体时返回 `409 IDEMPOTENCY_KEY_CONFLICT`
+- [ ] 并发提交同一 key 的 10 个请求中，只有 1 个产生副作用，其余 9 个返回同一结果
+- [ ] 幂等记录同时保存请求指纹、首次资源 ID 与响应快照三列
+- [ ] 任何 `POST` 写接口在缺少幂等键时返回 400
+- [ ] 幂等记录保留 7 天后清理，不无限增长
 
 验收方式: 自动化（`tests/api/test_idempotency.py`）
 
 ---
 
 
-实施记录（2026-12-10）:
+上一轮教训（2026-12-10 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`domain/common/idempotency.py`（领域层登记与回放）、`api/middleware/idempotency.py`（中间件）、`adapters/db/session.py`（引擎与会话工厂）
 - **并发靠 PG 唯一索引**：抢键时 `SET LOCAL lock_timeout` + INSERT，冲突方轮询等首次结果；「占用中」与「已完成」用 `response_snapshot IS NULL` 区分
 - **快照存原始字节而不是解析后的 JSON**：PostgreSQL 的 JSONB 会重排对象键，存解析结果会导致回放时字节序变化，「逐字节相同」就不成立
@@ -348,21 +387,21 @@
 追溯: design §2.3.6 · §5.7 · proposal G2 / AC-03 / EDGE-17 / EDGE-19 / X7
 
 验收标准:
-- [x] `POST /authz/check` 对 `{resource_type, resource_id, action}` 返回 `{allowed, reason}`，并支持数组批量形式
-- [x] `can_view` 命中条件为「工单负责人 = 当前用户」或「代理 owner = 当前用户」
-- [x] `can_start_repair` 命中条件为「工单负责人 = 当前用户」且「当前用户 ∈ 权限组 `forgepilot.repair`」
-- [x] `can_merge` 命中条件为「工单所属模块 owner = 当前用户」或「代理 owner = 当前用户」
-- [x] 不可见资源在 `GET /tickets/{id}` 返回 404，响应体不泄露资源是否存在
-- [x] `GET /me` 返回当前用户与三个能力摘要
-- [x] `principals.active = false`（离职）的账号对全部资源判定为不允许
-- [x] 单元测试覆盖「5 类主体 × 3 个能力」共 15 种判定组合
+- [ ] `POST /authz/check` 对 `{resource_type, resource_id, action}` 返回 `{allowed, reason}`，并支持数组批量形式
+- [ ] `can_view` 命中条件为「工单负责人 = 当前用户」或「代理 owner = 当前用户」
+- [ ] `can_start_repair` 命中条件为「工单负责人 = 当前用户」且「当前用户 ∈ 权限组 `forgepilot.repair`」
+- [ ] `can_merge` 命中条件为「工单所属模块 owner = 当前用户」或「代理 owner = 当前用户」
+- [ ] 不可见资源在 `GET /tickets/{id}` 返回 404，响应体不泄露资源是否存在
+- [ ] `GET /me` 返回当前用户与三个能力摘要
+- [ ] `principals.active = false`（离职）的账号对全部资源判定为不允许
+- [ ] 单元测试覆盖「5 类主体 × 3 个能力」共 15 种判定组合
 
 验收方式: 自动化（`tests/domain/test_authz.py`）
 
 ---
 
 
-实施记录（2026-12-10）:
+上一轮教训（2026-12-10 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`domain/authz/capabilities.py`（三条能力规则）、`api/auth/{tokens,sso,guards}.py`、`api/routes/authz.py`
 - **令牌是无状态签名且不含权限声明**：权限每次请求都到库里重新判定，因此离职/权限组变更在**下一次请求**就生效（EDGE-17），不需要等令牌过期
 - **不可见资源返回 404 而不是 403**：403 等于告诉调用方「这张单存在，只是你没权限」，泄露资源存在性（design §5.7 ①）
@@ -382,19 +421,19 @@
 追溯: design §5.5 / §5.2 日志脱敏 / §7.1
 
 验收标准:
-- [x] 每个写接口调用后，`audit_logs` 新增一条含 `principal_id` / `action` / `resource_type` / `resource_id` / `request_id` / `trace_id` / `result` 的记录
-- [x] 任何返回 403 的请求必然在 `audit_logs` 留下 `result = denied` 的记录
-- [x] `X-Request-Id` 缺失时自动生成 uuid4 并在响应头回传
-- [x] 事件信封、`tasks` 行与产物元数据中携带同一 `trace_id`
-- [x] 脱敏测试：构造含 `token` / `authorization` / `password` / `api_key` / `cookie` 字段的负载，落库与日志中均不出现原值
-- [x] 结构化日志中不含工单正文全文，只记 ID 与摘要
+- [ ] 每个写接口调用后，`audit_logs` 新增一条含 `principal_id` / `action` / `resource_type` / `resource_id` / `request_id` / `trace_id` / `result` 的记录
+- [ ] 任何返回 403 的请求必然在 `audit_logs` 留下 `result = denied` 的记录
+- [ ] `X-Request-Id` 缺失时自动生成 uuid4 并在响应头回传
+- [ ] 事件信封、`tasks` 行与产物元数据中携带同一 `trace_id`
+- [ ] 脱敏测试：构造含 `token` / `authorization` / `password` / `api_key` / `cookie` 字段的负载，落库与日志中均不出现原值
+- [ ] 结构化日志中不含工单正文全文，只记 ID 与摘要
 
 验收方式: 自动化（`tests/common/test_audit_trace.py`）
 
 ---
 
 
-实施记录（2026-12-10）:
+上一轮教训（2026-12-10 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`common/trace.py`（ContextVar 承载 request_id/trace_id）、`common/audit.py`（审计写入）、`api/middleware/trace.py`（中间件）
 - **v1 不做多 span 拆分**，一次请求 = 一条 trace，request_id 与 trace_id 同值
 - 审计**只记写操作与越权尝试**（design §5.5）；读操作不记全量，但 403 必记 `result=denied`
@@ -414,20 +453,20 @@
 追溯: design §2.3.3 · §4.2.4 · proposal INV-4 / AC-06 / EDGE-14
 
 验收标准:
-- [x] 意见支持四种锚点类型 `code_line` / `screenshot` / `test_report` / `none`
-- [x] `code_line` 锚点在提交时同时固化 `line_text` 与 `function_signature`
-- [x] 意见初始状态为 `PENDING_NEXT_ROUND`（直接提交）或 `DRAFT`（草稿）
-- [x] 意见被提交后**不改变**任务状态与工单状态，也不新建工单
-- [x] `GET /tickets/{id}/opinions` 在提交后 ≤ 2s 内返回该意见（只计服务端写入与可查，不含模型耗时）
-- [x] 意见状态**不会**自动变为 `ADDRESSED`
-- [x] 意见正文与锚点内容在写入前经过校验，坏锚点被拒绝而不是静默接受
+- [ ] 意见支持四种锚点类型 `code_line` / `screenshot` / `test_report` / `none`
+- [ ] `code_line` 锚点在提交时同时固化 `line_text` 与 `function_signature`
+- [ ] 意见初始状态为 `PENDING_NEXT_ROUND`（直接提交）或 `DRAFT`（草稿）
+- [ ] 意见被提交后**不改变**任务状态与工单状态，也不新建工单
+- [ ] `GET /tickets/{id}/opinions` 在提交后 ≤ 2s 内返回该意见（只计服务端写入与可查，不含模型耗时）
+- [ ] 意见状态**不会**自动变为 `ADDRESSED`
+- [ ] 意见正文与锚点内容在写入前经过校验，坏锚点被拒绝而不是静默接受
 
 验收方式: 自动化（`tests/api/test_opinions.py`）
 
 ---
 
 
-实施记录（2026-12-10）:
+上一轮教训（2026-12-10 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`domain/review/opinions.py`（锚点校验与提交）、`api/routes/opinions.py`（提交/查询接口）
 - **锚点缺字段直接拒绝**（`InvalidAnchorError`），不静默接受；代码行锚点强制同时固化 `line_text` 与 `function_signature` —— 行号会漂移，Agent 消费靠函数上下文定位
 - **提交意见只写 opinions 一张表**：不碰工单状态、不碰任务状态、不新建工单（INV-4）
@@ -447,21 +486,21 @@
 追溯: design §1.4.1 · §2.3.7 · proposal AC-10 / EDGE-11 / EDGE-16 / D2
 
 验收标准:
-- [x] 增量同步在 1000 张工单数据量下 P95 ≤ 10s，全量同步 ≤ 5min
-- [x] 状态映射表完整覆盖 proposal §2.3.7 的 6 行 TAPD 状态
-- [x] 映射表未收录的 TAPD 状态落入冲突分支并产生告警，不做静默映射
-- [x] 回写 TAPD 的状态值只有 `待修复·已就绪` / `修复中` / `待评审` / `已完成` 四个，其余值一律不回写
-- [x] 回写请求携带 ForgePilot 任务号
-- [x] 同步失败时**已有工单投影仍可查询**，且同步失败被记录
-- [x] TAPD 侧为"已关闭"而本地为"待评审"时，不自动改本地状态，产生一条冲突告警
-- [x] TAPD 侧工单被删除/关闭时，本地标记 `external_closed = true` 且不再参与调度，历史证据保留
+- [ ] 增量同步在 1000 张工单数据量下 P95 ≤ 10s，全量同步 ≤ 5min
+- [ ] 状态映射表完整覆盖 proposal §2.3.7 的 6 行 TAPD 状态
+- [ ] 映射表未收录的 TAPD 状态落入冲突分支并产生告警，不做静默映射
+- [ ] 回写 TAPD 的状态值只有 `待修复·已就绪` / `修复中` / `待评审` / `已完成` 四个，其余值一律不回写
+- [ ] 回写请求携带 ForgePilot 任务号
+- [ ] 同步失败时**已有工单投影仍可查询**，且同步失败被记录
+- [ ] TAPD 侧为"已关闭"而本地为"待评审"时，不自动改本地状态，产生一条冲突告警
+- [ ] TAPD 侧工单被删除/关闭时，本地标记 `external_closed = true` 且不再参与调度，历史证据保留
 
 验收方式: 自动化（`tests/orchestration/test_sync.py` + 性能用例）
 
 ---
 
 
-实施记录（2026-12-10）:
+上一轮教训（2026-12-10 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`adapters/tapd/{client,mapping}.py`、`orchestration/sync/service.py`
 - `adapters/tapd.py` 改成了 `adapters/tapd/` 包（client + 映射表），避免与后续能力挤在一个模块里
 - **映射表是纯函数**：`map_tapd_status(tapd_status, local_status=...)`。「处理中」与「已关闭」两行的折算依赖本地当前状态（区分人工开工、以及 TAPD 关闭时本地是否还在待评审）
@@ -483,18 +522,18 @@
 追溯: design §4.2.1 · §3.4 · ADR-005 · proposal INV-1 / INV-6
 
 验收标准:
-- [x] 同步完成后 `tickets` 新增对应投影行，`tapd_status_raw` 保留 TAPD 原始状态
-- [x] 每次状态变更在**同一事务**内写入 `outbox_events` 一行（`published_at IS NULL`）
-- [x] 事件信封含 `event_id` / `type` / `version` / `occurred_at` / `aggregate` / `payload` / `trace_id` 七字段
-- [x] 事务回滚测试：模拟 outbox 写入失败时，`tickets.status` **不发生变更**
-- [x] `tickets` 的乐观锁字段 `version` 在每次写入时自增
+- [ ] 同步完成后 `tickets` 新增对应投影行，`tapd_status_raw` 保留 TAPD 原始状态
+- [ ] 每次状态变更在**同一事务**内写入 `outbox_events` 一行（`published_at IS NULL`）
+- [ ] 事件信封含 `event_id` / `type` / `version` / `occurred_at` / `aggregate` / `payload` / `trace_id` 七字段
+- [ ] 事务回滚测试：模拟 outbox 写入失败时，`tickets.status` **不发生变更**
+- [ ] `tickets` 的乐观锁字段 `version` 在每次写入时自增
 
 验收方式: 自动化（`tests/domain/test_ticket_repository.py`）
 
 ---
 
 
-实施记录（2026-12-10）:
+上一轮教训（2026-12-10 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`domain/tickets/repository.py`、`domain/events/publisher.py`
 - **投影写入与事件发布同事务**：upsert 与写 outbox 在一个事务里，「状态变了但事件丢了」不可能发生
 - 事件信封七字段齐备（design §3.4.1）：event_id / type / version / occurred_at / aggregate / payload / trace_id
@@ -514,18 +553,18 @@
 追溯: ADR-005 · design §1.3.3 · proposal INV-6 / PERF-10
 
 验收标准:
-- [x] 投递 worker 使用 `FOR UPDATE SKIP LOCKED` 批量抢占，多个投递者互不阻塞
-- [x] 同一 `event_id` 被投递 2 次时，消费端只产生 1 次副作用
-- [x] 投递延迟 P95 < 10s
-- [x] 投递进程在标记 `published_at` 前被 kill 后，未标记事件在重启后被重新投递（不丢事件）
-- [x] 消费者连续失败 3 次后进入重试上限并产生告警，事件不被静默丢弃
-- [x] 消费端去重记录保留 7 天
+- [ ] 投递 worker 使用 `FOR UPDATE SKIP LOCKED` 批量抢占，多个投递者互不阻塞
+- [ ] 同一 `event_id` 被投递 2 次时，消费端只产生 1 次副作用
+- [ ] 投递延迟 P95 < 10s
+- [ ] 投递进程在标记 `published_at` 前被 kill 后，未标记事件在重启后被重新投递（不丢事件）
+- [ ] 消费者连续失败 3 次后进入重试上限并产生告警，事件不被静默丢弃
+- [ ] 消费端去重记录保留 7 天
 
 验收方式: 自动化（`tests/workers/test_outbox.py`）
 
 ---
 
-实施记录（2026-12-11）:
+上一轮教训（2026-12-11 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`workers/outbox_dispatcher.py`、`common/event_bus.py`、`domain/tickets/consumers.py`、`orchestration/triage/consumer.py`、迁移 `0003_add_processed_events.py`
 - **抢占用 `FOR UPDATE SKIP LOCKED`**（`with_for_update(skip_locked=True)`）：多个投递者各拿各的，互不阻塞
 - **去重键是 (消费者, event_id)** 而不是单独的 event_id —— 同一个事件可以被多个消费者各处理一次。落在新表 `processed_events`
@@ -564,20 +603,20 @@
 追溯: design §3.3 · proposal AC-01 / PERF-04 / PERF-07 / EDGE-19 / EDGE-21
 
 验收标准:
-- [x] `GET /tickets` 支持 `tab` / `module` / `q` / `owner` / `cursor` / `limit` 参数；`limit` 默认 20、上限 50，超限返回 400
-- [x] 越权工单不出现在分页结果中，且 `items` 长度与 `has_more` 均不泄露越权单据数量
-- [x] 权限过滤写在 SQL 条件中，不在应用层后置过滤
-- [x] 同一工单在列表页与详情页返回的 `status` 逐字段相等
-- [x] `GET /tickets/{id}/events` 按 `occurred_at` 正序返回
-- [x] 只读接口 P95 < 800ms（1000 张工单数据量）
-- [x] 空结果返回 `items: []` 与 `has_more: false`，不返回错误
-- [x] 所有响应符合 design §3.1.6 的 `{data, meta}` 封装，且不返回 `null` 字段
+- [ ] `GET /tickets` 支持 `tab` / `module` / `q` / `owner` / `cursor` / `limit` 参数；`limit` 默认 20、上限 50，超限返回 400
+- [ ] 越权工单不出现在分页结果中，且 `items` 长度与 `has_more` 均不泄露越权单据数量
+- [ ] 权限过滤写在 SQL 条件中，不在应用层后置过滤
+- [ ] 同一工单在列表页与详情页返回的 `status` 逐字段相等
+- [ ] `GET /tickets/{id}/events` 按 `occurred_at` 正序返回
+- [ ] 只读接口 P95 < 800ms（1000 张工单数据量）
+- [ ] 空结果返回 `items: []` 与 `has_more: false`，不返回错误
+- [ ] 所有响应符合 design §3.1.6 的 `{data, meta}` 封装，且不返回 `null` 字段
 
 验收方式: 自动化（`tests/api/test_tickets_query.py` + 性能用例）
 
 ---
 
-实施记录（2026-12-11）:
+上一轮教训（2026-12-11 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`api/routes/tickets.py`、`api/routes/tasks.py`、`api/routes/pagination.py`、`domain/tickets/queries.py`、`domain/tasks/queries.py`、`domain/common/pagination.py`、迁移 `0004_add_outbox_aggregate_index.py`
 - **权限过滤写在 SQL 条件里**（`domain/tickets/queries.py` 的 `_visible_tickets`）：`owner_principal_id = 我 OR deputy_principal_id = 我`（外加 `owner=模块` 走 `module_owner_principal_id`）。应用层**不做**后置过滤 —— 后置过滤会让「一页 20 条里其实只有 3 条是我的」从 `items` 长度里读出来
 - **判据落在 `has_more` 上**：3 张可见 + 2 张越权、limit=3 时，SQL 层过滤给 `has_more=false`，应用层后置过滤会给 `has_more=true`（下一页却是空的）。两条路径的 `items` 长度一样，只有 `has_more` 能分辨
@@ -608,21 +647,21 @@
 追溯: design §3.2 · proposal INV-1 / INV-2 / D12 / AC-12 / EDGE-08 / EDGE-26
 
 验收标准:
-- [x] 请求体含 `target_status` 或未知 command 时返回 `400 INVALID_COMMAND`，且**不发生任何状态变更**
-- [x] 5 个命令各自的前置状态不满足时返回 `409 TICKET_STATE_INVALID`
-- [x] `start_repair` 在该单已有在途任务时返回 `409 TASK_ALREADY_RUNNING`
-- [x] `start_repair` 成功时新建 round（`round_no` 从 1 递增）并把工单状态置为 `修复中`
-- [x] `request_changes` 不新建工单，在同一 `ticket_id` 上 `round_no` 递增
-- [x] `request_changes` 的前置意见不存在时返回 422，且不创建新 round
-- [x] `submit_missing_info` 触发重新初筛，工单状态经 `分析中` 回到 `待修复·已就绪` 或 `待修复·待补充`
-- [x] 写接口 P95 < 1.5s
-- [x] 命令集接口是**唯一**改变工单状态的对外入口（Task 35 的静态扫描判定）
+- [ ] 请求体含 `target_status` 或未知 command 时返回 `400 INVALID_COMMAND`，且**不发生任何状态变更**
+- [ ] 5 个命令各自的前置状态不满足时返回 `409 TICKET_STATE_INVALID`
+- [ ] `start_repair` 在该单已有在途任务时返回 `409 TASK_ALREADY_RUNNING`
+- [ ] `start_repair` 成功时新建 round（`round_no` 从 1 递增）并把工单状态置为 `修复中`
+- [ ] `request_changes` 不新建工单，在同一 `ticket_id` 上 `round_no` 递增
+- [ ] `request_changes` 的前置意见不存在时返回 422，且不创建新 round
+- [ ] `submit_missing_info` 触发重新初筛，工单状态经 `分析中` 回到 `待修复·已就绪` 或 `待修复·待补充`
+- [ ] 写接口 P95 < 1.5s
+- [ ] 命令集接口是**唯一**改变工单状态的对外入口（Task 35 的静态扫描判定）
 
 验收方式: 自动化（`tests/api/test_commands.py`）
 
 ---
 
-实施记录（2026-12-11）:
+上一轮教训（2026-12-11 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`api/routes/commands.py`、`domain/tickets/commands.py`、`domain/delivery/merge_gate.py`、`api/errors.py`
 - **校验顺序固定**：存在性（404）→ 角色（403）→ 前置状态（409）→ 命令特有前置（409/422）→ 执行。状态检查**先于**命令特有前置 —— 在错误的状态下先报「你还没留下评审意见」会让人误以为卡在意见上，而真正的原因是状态不对
 - **角色先于状态**：反过来的话，无权的人能通过错误码探测这张单现在处于什么状态
@@ -699,27 +738,34 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
 
 输入: Task 3 适配器基类 · design.md ADR-003 / §3.5.2 插件能力接口
 
-输出: `src/forgepilot/adapters/pl_ai.py` · `src/forgepilot/adapters/schemas.py`（路径从 `adapters/model/` 改为 `adapters/` 顶层，避免与 Task 3 已建的 `adapters/model.py` 模块名冲突）
+输出: `src/forgepilot/adapters/pl_ai.py` · `src/forgepilot/adapters/schemas.py`
+
+> **v1 唯一的模型适配器**（决策 D-7 / ADR-003）：Task 3 不再另建 `adapters/model.py` —— 模型入口必须只有一处，否则"坏数据单点收口"（X13）与"provider+model 维度熔断"就没有唯一的落点。
 
 依赖: Task 3
 
 追溯: ADR-003 · design §3.5.2 · proposal EDGE-04 / EDGE-05 / X5 / X13
 
 验收标准:
-- [x] 暴露 `complete_structured()` / `stream_chat()` / `embed()` 三个能力
-- [x] `complete_structured()` 返回前必须通过 schema 校验；校验失败抛出可识别的坏数据异常
-- [x] 坏数据（缺字段 / 类型错误 / 非 JSON）被丢弃，且**不写入任何持久化存储**
-- [x] 熔断粒度为 provider + model 维度（与其他适配器不同）
-- [x] 记录 token 用量与调用时延指标
-- [x] 单次调用重试上限为 2 次
-- [x] 模型侧不出现模型训练/微调/权重文件相关代码（X5 红线，Task 35 复核）
+- [ ] **实现 Task 3 的 `Adapter` 协议**（`call` / `health`，`call` 为 async）—— 它是 v1 **唯一**的模型适配器
+- [ ] 暴露 `complete_structured()` / `stream_chat()` / `embed()` 三个能力
+- [ ] `complete_structured()` 返回前必须通过 schema 校验；校验失败抛出可识别的坏数据异常
+- [ ] 坏数据（缺字段 / 类型错误 / 非 JSON）被丢弃，且**不写入任何持久化存储**
+- [ ] 熔断粒度为 provider + model 维度（与其他适配器不同）
+- [ ] 记录 token 用量与调用时延指标
+- [ ] 单次调用重试上限为 2 次
+- [ ] 模型侧不出现模型训练/微调/权重文件相关代码（X5 红线，Task 35 复核）
+- [ ] **远程供应商适配**（D18）：底层调用远程 API，**供应商 × 档位可配置**；凭据走 KMS，**不落盘、不进日志**（§5.2）
+- [ ] **送模型内容白名单**（D18 / §5.4）：送出前按白名单过滤；白名单外的字段（截图、附件本体、其他单上下文、任何凭据）**被拦截并记审计**；白名单以配置集中定义，**改动需评审**
+- [ ] **配额与限流**（§8.2）：429 / 配额耗尽 → 退避重试 + **排队而非失败**，不静默丢弃
+- [ ] **成本统计**（§7.1）：记录每轮模型成本（元）与每张工单累计成本，按供应商 × 档位的 token 单价换算 |
 
 验收方式: 自动化（`tests/adapters/test_pl_ai.py`）
 
 ---
 
 
-实施记录（2026-12-10）:
+上一轮教训（2026-12-10 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`adapters/pl_ai.py`、`adapters/schemas.py`
 - **坏数据三条路径都拒绝**：非 JSON / 缺必填字段 / 类型错 / 多余字段（`extra=forbid`），一律抛 `BadDataError` 并丢弃
 - **pl_ai 完全不碰数据库** —— 坏数据「不入库」是结构性保证（源码扫描断言无 db/sqlalchemy 引用）
@@ -740,21 +786,22 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
 追溯: design §1.4.1 · §4.2.1 triage 字段 · proposal S1 / AC-09 / EDGE-04 / EDGE-05 / EDGE-24 / X6 / X12
 
 验收标准:
-- [x] 抽取字段为受影响版本、复现条件、预期行为、目标分支四项，缺任一项即判定为信息不足
-- [x] 信息不足时产出 `gaps` 清单，每项含 `field` 与 `reason`
-- [x] 结论以 `ticket.triaged` 事件发出，payload 含 `ready` / `extracted` / `gaps`
-- [x] 模型坏数据重试耗尽时，结论标注为**系统原因**（`triage_failure_kind = system`），与信息不足区分
-- [x] 初筛 P95 < 60s（其中模型结构化抽取 P95 ≤ 40s）
-- [x] 初筛服务**不写** `tickets.status`，状态由 M2 消费事件后落库
-- [x] 初筛输出**不含**负责人建议，也不代写工单正文（X6 / X12）
-- [x] 同一工单同时触发同步更新与人工重跑时，后到者作废，不产生两次结论（EDGE-24）
+- [ ] 抽取字段为受影响版本、复现条件、预期行为、目标分支四项，缺任一项即判定为信息不足
+- [ ] 信息不足时产出 `gaps` 清单，每项含 `field` 与 `reason`
+- [ ] 结论以 `ticket.triaged` 事件发出，payload 含 `ready` / `extracted` / `gaps`
+- [ ] 模型坏数据重试耗尽时，结论标注为**系统原因**（`triage_failure_kind = system`），与信息不足区分
+- [ ] 初筛 P95 < 60s（其中模型结构化抽取 P95 ≤ 40s，**按供应商 × 档位分别约束**，D18）
+- [ ] 初筛调用走**远程供应商 API**（D18），供应商与档位可配置；**送模型的工单内容过白名单**（§5.4，白名单外内容被拦截并记审计）
+- [ ] 初筛服务**不写** `tickets.status`，状态由 M2 消费事件后落库
+- [ ] 初筛输出**不含**负责人建议，也不代写工单正文（X6 / X12）
+- [ ] 同一工单同时触发同步更新与人工重跑时，后到者作废，不产生两次结论（EDGE-24）
 
 验收方式: 自动化（`tests/orchestration/test_triage.py`）
 
 ---
 
 
-实施记录（2026-12-10）:
+上一轮教训（2026-12-10 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`orchestration/triage/{prompts,service}.py`
 - **四要素缺任一项即判定信息不足**，逐项产出缺口（每项含 field 与 reason）
 - **系统原因 vs 信息不足严格区分**：模型坏数据重试耗尽 → `failure_kind = system` 且**不产出缺口清单**（前者是平台的问题，后者是工单的问题，EDGE-04/05）
@@ -776,19 +823,19 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
 追溯: ADR-006 · design §1.5 / §6.3 · proposal PERF-03 / PERF-09 / EDGE-08 / EDGE-20
 
 验收标准:
-- [x] 调度器用 `SELECT ... FOR UPDATE SKIP LOCKED` 抢占任务，被抢占行写入 `locked_by` / `locked_until`
-- [x] 同一工单并发提交两次 `start_repair`，第二次返回 409，且 `tasks` 中该单只有一行在途任务
-- [x] 修复并发数不超过 8，超出部分任务保持 `排队中`
-- [x] 队列深度达到 200 时新任务保持 `排队中`，不返回错误、不丢弃
-- [x] 调度决策延迟 P95 < 5s（任务就绪 → 分配执行环境）
-- [x] 租约到期的任务被回收为 `排队中` 并可被重新抢占
-- [x] 自动修复只在 09:00–20:00（Asia/Shanghai）窗口触发，窗口外已就绪单排队等待不丢弃
+- [ ] 调度器用 `SELECT ... FOR UPDATE SKIP LOCKED` 抢占任务，被抢占行写入 `locked_by` / `locked_until`
+- [ ] 同一工单并发提交两次 `start_repair`，第二次返回 409，且 `tasks` 中该单只有一行在途任务
+- [ ] 修复并发数不超过 **1**（v1：单台本地执行设备；X14 / 决策 D16），超出部分任务保持 `排队中`
+- [ ] 队列深度达到 200 时新任务保持 `排队中`，不返回错误、不丢弃
+- [ ] 调度决策延迟 P95 < 5s（任务就绪 → 分配执行环境）
+- [ ] 租约到期的任务被回收为 `排队中` 并可被重新抢占
+- [ ] 自动修复只在 09:00–20:00（Asia/Shanghai）窗口触发，窗口外已就绪单排队等待不丢弃
 
 验收方式: 自动化（`tests/orchestration/test_scheduler.py`）
 
 ---
 
-实施记录（2026-12-11）:
+上一轮教训（2026-12-11 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`orchestration/scheduler/{config,queue}.py`、`workers/scheduler.py`
 - **抢占要同时看租约**：SKIP LOCKED 只在并发事务期间生效，提交之后另一个
   调度器照样能抢到同一批行。因此 claim 还必须过滤「没有活租约」
@@ -799,9 +846,9 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
 - 自动修复窗口按 **Asia/Shanghai** 判定（zoneinfo），库里存/比的都是 UTC
 
 
-## Task 19: 实现执行环境注册、分配与不可用降级
+## Task 19: 实现本地执行设备注册、分配与不可用降级
 
-描述: 实现云端 VM 与本地执行器的注册、分配、心跳与不可用时的降级处理。
+描述: 实现**本地执行设备**（单台已授权）的注册、分配、心跳与不可用时的降级处理。**v1 不做云端 VM**（X14 / 决策 D16）—— 分配退化为"排队等那一台设备"。
 
 输入: Task 3 适配器基类 · Task 18 调度器 · design.md §4.2.10 execution_envs / §8.2 错误处理矩阵 / §2.3.1 两台状态机
 
@@ -809,22 +856,24 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
 
 依赖: Task 18
 
-追溯: design §1.5 · §2.3.1 · proposal EDGE-18 / X11 / A2 / A11
+追溯: design §1.5 · §2.3.1 · proposal EDGE-18 / X11 / X14 / D16 / A2
 
 验收标准:
-- [x] `execution_envs` 记录 `type` / `name` / `status` / `capacity` / `current_load` / `last_heartbeat`
-- [x] 分配按 `capacity` 与 `current_load` 选择环境；容量耗尽则任务保持 `排队中`
-- [x] 本地执行器断连时任务转入 `环境不可用`，且**工单仍为 `修复中`**（不置失败）
-- [x] 本地执行器只接受单台已授权设备接入，第二台设备注册被拒绝（X11）
-- [x] 任务在 `环境不可用` 后可通过 `POST /tasks/{id}/resume` 改派到云端 VM 续跑
-- [x] 断连事件产生一条告警，且告警级别与 design §7.3 一致
-- [x] 环境不可用**不**计入"修复失败"统计
+- [ ] `execution_envs` 记录 `type` / `name` / `status` / `capacity` / `current_load` / `last_heartbeat`；**v1 只出现 `type = local` 的行**
+- [ ] 分配按 `capacity` 与 `current_load` 选择设备；容量耗尽则任务保持 `排队中`
+- [ ] 本地执行器断连时任务转入 `环境不可用`，且**工单仍为 `修复中`**（不置失败）
+- [ ] 本地执行器只接受单台已授权设备接入，第二台设备注册被拒绝（X11）
+- [ ] **设备断连后无云端 VM 可改派** → 任务转为等待设备恢复；设备重新上线后任务**自动续跑**（AC-07），轮次不重置
+- [ ] `POST /tasks/{id}/resume` 在设备恢复后可手动触发续跑
+- [ ] 断连事件产生一条告警，且告警级别与 design §7.3 一致
+- [ ] 环境不可用**不**计入"修复失败"统计
+- [ ] 代码中**不存在** VM 创建 / 销毁 / 池化编排路径（X14）
 
 验收方式: 自动化（`tests/orchestration/test_env.py`）
 
 ---
 
-实施记录（2026-12-11）:
+上一轮教训（2026-12-11 的实现**已随 D-16 定稿作废**，仓库回到 0/40；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`orchestration/env/{registry,allocator}.py`、`api/routes/task_resume.py`
 - **断连不是修复失败**：本地执行器断连时任务转 `环境不可用`，
   `tickets.status` 仍然是 `修复中`（EDGE-18）；错误码也不落在失败码上，
@@ -832,6 +881,7 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
 - **本地执行器只认一台设备**：注册要求 `authorized=True` 且第二台被拒（X11）
 - 分配按 `capacity` 与 `current_load` 选最闲的可用环境；容量耗尽则任务保持 `排队中`
 - `POST /tasks/{id}/resume` 的路由模块已就绪（改派云端 VM 续跑），接线在接入层
+  —— **v1.3**：**没有云端 VM 可改派**了 → 断连后转为**等待设备恢复**，恢复后自动续跑（AC-07）
 
 
 ## Task 20: 实现任务超时熔断与断点续跑
@@ -847,18 +897,18 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
 追溯: design §7.4 · §8.1 E6 · proposal AC-07 / AC-08 / EDGE-06 / EDGE-07
 
 验收标准:
-- [x] 任务超过 `timeout_at`（默认 30min）后进入 `已熔断`，保留日志与产物
-- [x] 达到步数上限时同样熔断，任务不无限占用执行机
-- [x] 宿主进程被 `kill -9` 后，租约回收使任务重回 `排队中` 并被重新派发
-- [x] 续跑后 `ticket_rounds.round_no` **不重置**，且不产生第二个 PR
-- [x] 熔断事件产生告警，级别符合 design §7.3
-- [x] 该续跑用例在 CI 中运行（`kill -9` → 断言 round 不变、PR 数量不变）
+- [ ] 任务超过 `timeout_at`（默认 30min）后进入 `已熔断`，保留日志与产物
+- [ ] 达到步数上限时同样熔断，任务不无限占用执行机
+- [ ] 宿主进程被 `kill -9` 后，租约回收使任务重回 `排队中` 并被重新派发
+- [ ] 续跑后 `ticket_rounds.round_no` **不重置**，且不产生第二个 PR
+- [ ] 熔断事件产生告警，级别符合 design §7.3
+- [ ] 该续跑用例在 CI 中运行（`kill -9` → 断言 round 不变、PR 数量不变）
 
 验收方式: 自动化（`tests/workers/test_resume.py`）
 
 ---
 
-实施记录（2026-12-11）:
+上一轮教训（2026-12-11 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`orchestration/scheduler/timeout.py`、`workers/resume.py`
 - **续跑复用同一轮**：租约回收后任务重回 `排队中`，续跑**不新建 round、
   不产生第二个 PR**
@@ -869,37 +919,45 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
   路径**，不是在用例里重写一遍逻辑
 
 
-## Task 21: 实现 Cordis 插件容器与工具插件装配
+## Task 21: 实现工具插件容器与 pi-agent-core 装配
 
-描述: 搭建 Cordis 插件容器，装配 Agent Loop、主模型适配与三类工具插件，并定义插件能力接口。
+描述: 搭建**自研装配底座**（替代 Cordis，语义保留 —— 上游模块 2① 的依赖注入 / 作用域 / 生命周期三要素逐项对上），装配 `pi-agent-core` 运行时、`pl-ai` 模型适配与三类受控工具，并定义插件能力接口。
 
-输入: Task 1 骨架 · Task 16 模型层 · design.md ADR-002 / §3.5.2 插件能力接口
+输入: Task 1 骨架 · Task 16 模型层 · design.md ADR-002 / §3.5.2 插件能力接口与集成映射
 
-输出: `src/forgepilot/host/plugins/container.py` · `src/forgepilot/host/plugins/{search,git,build_ci}.py` · `src/forgepilot/host/plugins/protocols.py`
+输出: `src/forgepilot/host/plugins/container.py` · `src/forgepilot/host/plugins/{search,git,build_ci}.py` · `src/forgepilot/host/plugins/protocols.py` · `src/forgepilot/host/plugins/pi_agent_bridge.py`（`pi-agent-core` ↔ 我们的 `TaskContext` / `ModelProvider` 适配层）
 
 依赖: Task 1, Task 16
 
-追溯: ADR-002 · design §3.5.2 · proposal D7 / X5
+追溯: ADR-002 · design §3.5.2 / §3.5.2.1 集成映射 · proposal D7 / D15 / X5
 
 验收标准:
-- [x] Cordis 容器成功装载 `pl-agent-core`、`pl-ai` 与代码检索 / Git / 构建CI 三个工具插件，并完成生命周期启动
-- [x] 三个工具插件各自实现 `ToolPlugin` 协议的 `invoke(tool_name, payload)`
-- [x] 插件只依赖 `TaskContext` 提供的 `workspace` / `run_command` / `emit_progress` / `append_artifact`
-- [x] 静态检查：插件代码不 import `forgepilot.domain`（CI 中以 grep 判定）
-- [x] 单个插件抛出异常不影响其他插件与宿主进程存活
-- [x] 插件清单与 design §3.5.2 的表格一致（不多不少，共 5 项）
+- [ ] `pi-agent-core` 以**精确锁定版本**（`pi-py-agent-core==0.85.1`）安装，且**纯 Python**（无 Node 运行时、无跨语言桥）
+- [ ] 自研插件容器成功装配 `pi-agent-core` + `pl-ai` + 代码检索 / Git / 构建CI 三个工具插件，并完成生命周期启动
+- [ ] 三个工具插件按 pi-agent-core 的 `AgentTool` 协议实现（`name` / `description` / `label` / `parameters` + `async execute(tool_call_id, params, cancel_event, on_update)`）
+- [ ] **代码检索插件 = git 版**（决策 D17）：① 跨分支检索（`git grep <pat> <branch>`）② 历史搜索（`git log -S`）③ 本地未提交改动叠加进检索视图 ④ 按需读取（先给片段，Agent 再决定拉不拉全文）；**不依赖任何远端索引服务**（X15）
+- [ ] 插件只依赖 `TaskContext` 提供的 `workspace` / `run_command` / `emit_progress` / `append_artifact`
+- [ ] 静态检查：插件代码不 import `forgepilot.domain`（CI 中以 grep 判定）
+- [ ] **封装边界**：`pi_agent_core` 的类型不渗进领域层（grep 判定 `forgepilot.domain` 不 import `pi_agent_core`）
+- [ ] 单个插件抛出异常不影响其他插件与宿主进程存活
+- [ ] 插件清单与 design §3.5.2 的表格一致（不多不少，共 5 项：`pi-agent-core` + `pl-ai` + 三个工具插件）
+- [ ] **装配底座三要素**（上游模块 2① 的 Cordis 语义，逐项对上、每项 1 条断言）：**依赖注入**（插件不自行 new 依赖，一律构造期注入）· **作用域**（插件只拿到该有的能力，`run_command` 受白名单约束）· **生命周期**（`start`/`stop` 幂等，异常不残留）
+- [ ] **R11 复验清单**（ADR-002，各 1 条断言）：`cancel_event` 能中断长命令 / `compact` 压缩后保住意见锚点原文 / `steer` 注入的消息进入下一轮上下文 / `finish_turn` 在 error·aborted 响应上的语义
 
 验收方式: 自动化（`tests/host/test_plugins.py` + grep 门禁）
 
 ---
 
-实施记录（2026-12-11）:
+上一轮教训（2026-12-11 的实现**已随 D-7 定稿作废**，仓库回到 0/40；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`host/plugins/{container,protocols,assembly,search,git,build_ci,agent_core,model}.py`
 - **替代 Cordis**：ADR-002 原定用 Cordis，但 Cordis 没有公开发布源（前置假设
   A-A6 允许「指定替代插件容器」）。本容器**直接实现同一套插件模型**
   （注册 / 生命周期 / 能力隔离），语义不变，只换实现（偏差 D-15）
+  —— **v1.3 更正**：真实原因不是"源没了"，而是 Cordis 本身是 TypeScript 框架；
+  且容器**继续保留**（装我们自己的工具插件），只是 Agent 运行时换成 `pi-agent-core`
 - **插件清单已冻结**：v1 共 5 项（pl-agent-core / pl-ai / 代码检索 / Git /
   构建-CI），多一项少一项都是偏离设计，由测试守住
+  —— **v1.3**：`pl-agent-core` 改为外部 pip 包 `pi-agent-core`，其余四项不变
 - **插件只依赖 TaskContext 的四个能力**。Git 与 CI 能力由宿主**注入**，插件
   不 import 适配器 —— 既不反向依赖领域层，也不绑定具体实现
 - **异常隔离**：单个插件抛异常在容器边界被转成结构化失败，其它插件与宿主
@@ -908,33 +966,35 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
   权重相关代码（X5）
 
 
-## Task 22: 实现 Harness 的上下文、预算与停止条件
+## Task 22: 实现 Harness 的预算、停止条件与验收扫描
 
-描述: 实现宿主侧的上下文记忆组合、预算控制、停止条件与验收扫描。
+描述: 实现宿主侧的预算控制、停止条件与验收扫描；**上下文组合与压缩改由 `pi-agent-core` 的 sessions / `compact()` 承担**，本任务只做"装什么进上下文"的策略与"超预算怎么办"的兜底。
 
-输入: Task 21 插件容器 · design.md §1.1 宿主层 / §6.2 时延预算
+输入: Task 21 插件容器 · design.md §1.1 宿主层 / §6.2 时延预算 / §3.5.2.1 集成映射
 
-输出: `src/forgepilot/host/harness/context.py` · `src/forgepilot/host/harness/budget.py` · `src/forgepilot/host/harness/stop.py` · `src/forgepilot/host/harness/acceptance.py`
+输出: `src/forgepilot/host/harness/context.py`（**策略层**：装什么、按什么优先级裁剪）· `src/forgepilot/host/harness/budget.py` · `src/forgepilot/host/harness/stop.py` · `src/forgepilot/host/harness/acceptance.py`
 
 依赖: Task 21
 
-追溯: design §1.1 ④ · §6.2 PERF-03 · proposal PERF-03
+追溯: design §1.1 ④ · §6.2 PERF-03 · §3.5.2.1 · proposal PERF-03
 
 验收标准:
-- [x] Harness 提供上下文记忆的组合与裁剪接口；上下文超出预算时按规则截断，不报错
-- [x] 预算同时覆盖 token 预算与墙钟预算，任一耗尽即触发停止
-- [x] 停止条件同时支持「步数上限」与「验收扫描通过」两种触发
-- [x] 验收扫描在指定 commit 上运行并返回结构化结果
-- [x] Harness 不直接写工单、不直接调外部系统（外部调用只经插件）
-- [x] 单轮修复的 Agent Loop 阶段耗时预算 ≤ 20min（PERF-03 分解项）
-- [x] Harness 不含模型训练/微调/权重相关代码（X5）
+- [ ] 上下文组装策略层只决定"装什么、按什么优先级裁剪"，**压缩算法不自己实现**（调用 `pi_agent_core.sessions.compaction`）
+- [ ] 预算同时覆盖 token 预算与墙钟预算，任一耗尽即触发停止
+- [ ] 停止条件同时支持「步数上限」与「验收扫描通过」两种触发
+- [ ] 验收扫描在指定 commit 上运行并返回结构化结果
+- [ ] Harness 不直接写工单、不直接调外部系统（外部调用只经插件）
+- [ ] 单轮修复的 Agent Loop 阶段耗时预算 ≤ 20min（PERF-03 分解项）
+- [ ] Harness 不含模型训练/微调/权重相关代码（X5）
 
 验收方式: 自动化（`tests/host/test_harness.py`）
 
 ---
 
-实施记录（2026-12-11）:
+上一轮教训（2026-12-11 的实现**已随 D-7 定稿作废**，仓库回到 0/40；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`host/harness/{context,budget,stop,acceptance}.py`
+- **v1.3**：本任务范围**收缩** —— 上下文组合与压缩改由 `pi-agent-core` 的
+  sessions / `compact()` 承担，这里只保留"装什么、按什么优先级裁剪"的策略层
 - **上下文裁剪是常规路径不是异常路径**：超出预算按优先级从低到高丢，一条都没
   留下时才截断最高优先级的那条 —— 保住「有内容」比「内容完整」重要
 - **两类预算并行判定**：token 装不下与墙钟到了，任一耗尽即停。墙钟到了就算
@@ -961,20 +1021,20 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
 追溯: ADR-007 · design §5.3 · proposal EDGE-10 / AC-14 / X11 / X13
 
 验收标准:
-- [x] 每个任务启动一个容器实例，只挂载目标仓库的干净副本，分支名为 `forgepilot/<ticket_no>`
-- [x] 容器网络默认拒绝，仅白名单端点可出网
-- [x] `run_command` 对白名单外的命令返回拒绝，且在宿主侧**再校验一次**
-- [x] 容器设置 CPU / 内存 / 磁盘配额与墙钟超时（默认 30min）
-- [x] 容器非特权、无 host 网络、无宿主 socket 挂载
-- [x] 沙箱内**不存在**宿主写文件的特权通道：产物只能由沙箱内受限进程生成
-- [x] 所有文件写操作写入沙箱审计日志，日志可查询到"某次运行无写操作"这一事实
-- [x] 检测到工作区脏时任务转入 `暂停中` 并提示，不覆盖人的改动
+- [ ] 每个任务启动一个容器实例，只挂载目标仓库的干净副本，分支名为 `forgepilot/<ticket_no>`
+- [ ] 容器网络默认拒绝，仅白名单端点可出网
+- [ ] `run_command` 对白名单外的命令返回拒绝，且在宿主侧**再校验一次**
+- [ ] 容器设置 CPU / 内存 / 磁盘配额与墙钟超时（默认 30min）
+- [ ] 容器非特权、无 host 网络、无宿主 socket 挂载
+- [ ] 沙箱内**不存在**宿主写文件的特权通道：产物只能由沙箱内受限进程生成
+- [ ] 所有文件写操作写入沙箱审计日志，日志可查询到"某次运行无写操作"这一事实
+- [ ] 检测到工作区脏时任务转入 `暂停中` 并提示，不覆盖人的改动
 
 验收方式: 自动化（`tests/host/test_sandbox.py`）
 
 ---
 
-实施记录（2026-12-11）:
+上一轮教训（2026-12-11 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`host/sandbox/{container,workspace,audit}.py`
 - **逃逸防护**：非特权、无 host 网络、无宿主 socket 挂载、**不存在宿主写文件的
   特权通道**（X13）。启动前自检 —— 缺一项就不该起容器
@@ -990,35 +1050,41 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
 - 写用例时发现并堵掉两个真实漏洞：命令拼接绕过白名单、相对路径逃出工作区
 
 
-## Task 24: 实现 Agent Loop 四步与意见消费
+## Task 24: 装配 Agent Loop 运行时与意见消费
 
-描述: 实现「定位原因 → 修改代码 → 修复验证 → 回扫验证」四步主循环，并在迭代中消费上一轮的待处理意见。
+描述: 用 `pi-agent-core` 的模型驱动循环承载「定位原因 → 修改代码 → 修复验证 → 回扫验证」四步**语义**（四步是提示词约束，不再是宿主写死的四段编排），并在迭代中消费待处理意见。
 
-输入: Task 22 Harness · Task 23 沙箱 · Task 8 意见服务 · design.md §1.4.2 修复与验证链路 / §2.3.3 意见锚点可消费语义
+输入: Task 22 Harness · Task 23 沙箱 · Task 8 意见服务 · design.md §1.4.2 修复与验证链路 / §2.3.3 意见锚点可消费语义 / §3.5.2.1 集成映射
 
-输出: `src/forgepilot/host/agent/loop.py` · `src/forgepilot/host/agent/steps.py` · `src/forgepilot/host/agent/opinion_consumer.py`
+输出: `src/forgepilot/host/agent/loop.py`（循环装配：工具注册 / system_prompt 组装 / `finish_turn` 停止条件）· `src/forgepilot/host/agent/prompt.py`（四步语义的提示词约束）· `src/forgepilot/host/agent/opinion_consumer.py`
 
 依赖: Task 22, Task 23, Task 8
 
-追溯: design §1.4.2 · §2.3.3 · proposal INV-3 / INV-4 / EDGE-14
+追溯: design §1.4.2 · §2.3.3 · §3.5.2.1 · ADR-002 · proposal INV-3 / INV-4 / EDGE-14
 
 验收标准:
-- [x] Agent Loop 按序执行四步，每步通过 `emit_progress` 发出 `task.progress` 事件
-- [x] 每步开始时拉取 `status = PENDING_NEXT_ROUND` 的意见并注入上下文
-- [x] 消费后发出 `opinion.consumed` 事件，含 `addressed` 标记
-- [x] 意见状态**不会**因消费而自动变为 `ADDRESSED`；只有启发式判定产出的建议值带 `addressed_by_heuristic = true`
-- [x] 代码行锚点以**函数上下文**注入（不是漂移的行号），并附带原行文本
-- [x] 迭代结束发出 `task.artifact_ready` 事件，含 `commit_sha` / `diff_ref` / `artifacts`
-- [x] 返修时开启下一个 round，**不新建工单**，上一轮证据保留
+- [ ] 循环由 `pi-agent-core` 的 `Agent` 驱动，宿主**不实现模型驱动的工具调用循环**（静态检查：宿主不自行拼装 provider 请求）
+- [ ] 四步语义以**提示词约束**下发，且**实际执行的步骤序列被记录**（写入证据包 `before_after.steps_executed`）
+- [ ] 未执行的步骤写入 `steps_missing`（含 `reason`），**不得**由模型文字补齐（X13）
+- [ ] 意见通过 `steer` 注入当前轮上下文；消费后发出 `opinion.consumed` 事件，含 `addressed` 标记
+- [ ] 意见状态**不会**因消费而自动变为 `ADDRESSED`；只有启发式判定产出的建议值带 `addressed_by_heuristic = true`
+- [ ] 代码行锚点以**函数上下文**注入（不是漂移的行号），并附带原行文本
+- [ ] 迭代结束发出 `task.artifact_ready` 事件，含 `commit_sha` / `diff_ref` / `artifacts`
+- [ ] 返修时开启下一个 round，**不新建工单**，上一轮证据保留
+- [ ] `abort()` / `cancel_event` 与任务中止、墙钟熔断打通（不产生第二个 PR，AC-07）
 
 验收方式: 自动化（`tests/host/test_agent_loop.py`）
 
 ---
 
-实施记录（2026-12-11）:
+上一轮教训（2026-12-11 的实现**已随 D-7 定稿作废**，仓库回到 0/40；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`host/agent/{loop,steps,opinion_consumer}.py`
+- **v1.3 更正**：上一轮的"Agent Loop"实测为**四步编排骨架** —— `steps.py` 里
+  **零模型调用**，全仓 `complete_structured` 的调用点只有初筛抽取与 M9 意图分类。
+  **模型驱动的循环从未写过**；v1 改由 `pi-agent-core` 承担
 - **四步按序执行**，每步开始时拉取 `PENDING_NEXT_ROUND` 的意见注入上下文，
   每步经 `emit_progress` 发出 `task.progress` 事件
+  —— **v1.3**：四步降级为提示词约束，实际步骤序列记进证据包 `steps_executed`
 - **消费意见不改意见状态**：只发 `opinion.consumed` 事件（含 addressed 标记），
   意见状态**不**自动变成 `ADDRESSED` —— 「已收到」≠「已改好」（design §2.3.3 /
   EDGE-14）。平台只产出带 `addressed_by_heuristic = true` 的**建议值**
@@ -1091,19 +1157,19 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
 追溯: ADR-008 · design §4.3 / §4.5 · proposal INV-5 / X13
 
 验收标准:
-- [x] 产物存储路径为 `{env}/{ticket_no}/round-{N}/{sha256}.{ext}`，路径必含 `ticket_no` 与 `round_no`
-- [x] 文件名为内容 sha256；相同内容写入两次只占一份存储
-- [x] 数据库中只存 `object_key` / `sha256` / `size` / `content_type` / `produced_by_run_id`，不存二进制
-- [x] `produced_by_run_id` 为空的产物**被拒绝进入证据包**
-- [x] `.workspace.tar.gz` 类产物设置 7 天过期，其余长期保留
-- [x] 对象存储不可用时**不降级**为"无证据交付"，而是让任务失败并产生告警
+- [ ] 产物存储路径为 `{env}/{ticket_no}/round-{N}/{sha256}.{ext}`，路径必含 `ticket_no` 与 `round_no`
+- [ ] 文件名为内容 sha256；相同内容写入两次只占一份存储
+- [ ] 数据库中只存 `object_key` / `sha256` / `size` / `content_type` / `produced_by_run_id`，不存二进制
+- [ ] `produced_by_run_id` 为空的产物**被拒绝进入证据包**
+- [ ] `.workspace.tar.gz` 类产物设置 7 天过期，其余长期保留
+- [ ] 对象存储不可用时**不降级**为"无证据交付"，而是让任务失败并产生告警
 
 验收方式: 自动化（`tests/adapters/test_objectstore.py`）
 
 ---
 
 
-实施记录（2026-12-10）:
+上一轮教训（2026-12-10 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`adapters/objectstore/{client,artifacts}.py`（协议 + S3/文件系统双实现 + 内容寻址写入器）
 - **路径固定** `{env}/{ticket_no}/round-{N}/{sha256}.{ext}`，文件名是内容 sha256 → 同内容自动去重、同 key 同内容物理上不可篡改
 - **元数据只存指针**：object_key / sha256 / size / content_type / produced_by_run_id，**不存二进制**（design §4.3）
@@ -1252,18 +1318,18 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
 追溯: design §7.3 / §8.5 · proposal G5 / S4 / AC-08
 
 验收标准:
-- [x] `ticket.status_changed` / `ticket.ready_for_review` / `verification.completed` / `pr.merged` 各产生一条通知
-- [x] 告警按 P0~P3 分级；P0 条件（闸门失效 / 状态机写入越权）触发最高级通道
-- [x] 告警内容含 `ticket_no`、`trace_id`、错误码与建议动作链接
-- [x] 通知投递失败时事件堆积重投，**工单状态不受影响**
-- [x] 用户可见文案区分"系统原因"与"信息不足"，且不向无权限者泄露仓库名 / 分支名 / 内部服务名
-- [x] `GET /notifications` 返回列表与未读数
+- [ ] `ticket.status_changed` / `ticket.ready_for_review` / `verification.completed` / `pr.merged` 各产生一条通知
+- [ ] 告警按 P0~P3 分级；P0 条件（闸门失效 / 状态机写入越权）触发最高级通道
+- [ ] 告警内容含 `ticket_no`、`trace_id`、错误码与建议动作链接
+- [ ] 通知投递失败时事件堆积重投，**工单状态不受影响**
+- [ ] 用户可见文案区分"系统原因"与"信息不足"，且不向无权限者泄露仓库名 / 分支名 / 内部服务名
+- [ ] `GET /notifications` 返回列表与未读数
 
 验收方式: 自动化（`tests/workers/test_notify.py`）
 
 ---
 
-实施记录（2026-12-11）:
+上一轮教训（2026-12-11 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`domain/notify/{rules,queries}.py`、`workers/notify.py`、
   `adapters/mail.py`、`api/routes/notifications.py`、迁移 0006
 - **分级看错误码不看事件类型**：design §7.3 把 P0 定义为「闸门失效 / 状态机写入
@@ -1292,20 +1358,20 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
 追溯: design §7.1 / §7.2 / §7.3 · proposal G5 / S4
 
 验收标准:
-- [x] `/healthz` 返回进程存活；`/readyz` 检查 DB 可连 + outbox 可写 + KMS 可达
-- [x] `/healthz/deep` 返回各适配器的熔断状态矩阵
-- [x] 单个适配器熔断**不**导致 `/readyz` 失败（降级不摘流量）
-- [x] 结构化日志字段统一为 `ts / level / trace_id / ticket_no / round / task_id / module / event / error_code`
-- [x] 指标可按 `ticket_no` 查出一条任务的完整耗时分解（各步耗时）
-- [x] 日志中不含工单正文全文
-- [x] `trace_id` 跨进程不断链（入口 → M2 → 事件 → M5 → 适配器 → CI）
+- [ ] `/healthz` 返回进程存活；`/readyz` 检查 DB 可连 + outbox 可写 + KMS 可达
+- [ ] `/healthz/deep` 返回各适配器的熔断状态矩阵
+- [ ] 单个适配器熔断**不**导致 `/readyz` 失败（降级不摘流量）
+- [ ] 结构化日志字段统一为 `ts / level / trace_id / ticket_no / round / task_id / module / event / error_code`
+- [ ] 指标可按 `ticket_no` 查出一条任务的完整耗时分解（各步耗时）
+- [ ] 日志中不含工单正文全文
+- [ ] `trace_id` 跨进程不断链（入口 → M2 → 事件 → M5 → 适配器 → CI）
 
 验收方式: 自动化（`tests/api/test_health.py` + 指标断言）
 
 ---
 
 
-实施记录（2026-12-10）:
+上一轮教训（2026-12-10 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`common/observability/{logging,metrics,tracing}.py`、`api/routes/health.py`
 - 三档探针：`/healthz` 存活、`/readyz` 就绪（DB 可连 + outbox 可写 + KMS 可达）、`/healthz/deep` 适配器熔断矩阵
 - **降级不摘流量**：适配器熔断**不**让 `/readyz` 失败（熔断是适配器级的事）
@@ -1352,18 +1418,18 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
 追溯: design §2.3.7 · proposal AC-10 / S5
 
 验收标准:
-- [x] 对账按 §2.3.7 映射表折算后，一致率 ≥ 99%
-- [x] 冲突项（TAPD 关闭但本地待评审）**100% 产生告警**，且不计入一致率分母
-- [x] 对账为每日定时作业，同时支持手动触发
-- [x] 对账结果出具日报：一致率、冲突数、冲突明细
-- [x] 回写只写白名单内的 4 个状态值
-- [x] 对账结果与每日对账任务状态可经接口查询
+- [ ] 对账按 §2.3.7 映射表折算后，一致率 ≥ 99%
+- [ ] 冲突项（TAPD 关闭但本地待评审）**100% 产生告警**，且不计入一致率分母
+- [ ] 对账为每日定时作业，同时支持手动触发
+- [ ] 对账结果出具日报：一致率、冲突数、冲突明细
+- [ ] 回写只写白名单内的 4 个状态值
+- [ ] 对账结果与每日对账任务状态可经接口查询
 
 验收方式: 自动化（`tests/workers/test_reconcile.py`）
 
 ---
 
-实施记录（2026-12-11）:
+上一轮教训（2026-12-11 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`domain/tickets/reconcile.py`、`workers/reconcile.py`、迁移 0005
 - **对账与同步是两条方向相反的链路**：同步是 TAPD → 本地（有人改了工单），
   对账是每日定时 / 手动触发的双向核对 + 回写
@@ -1417,8 +1483,8 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
 追溯: proposal PERF-01~PERF-10 · design §6.2 / §6.3 / §1.5
 
 验收标准:
-- [ ] 压测按 proposal 的统一测量条件执行：工单库 1000 张、单仓 20 万行 TypeScript、CI 单轮 8min、初筛并发 10、Worker 4vCPU/8GB
-- [ ] 在容量基线拓扑下执行：API ×4、调度器 ×2、Worker ×8
+- [ ] 压测按 proposal 的统一测量条件执行：工单库 1000 张、单仓 20 万行 TypeScript、CI 单轮 8min、初筛并发 10、**执行设备 4vCPU/8GB（v1 单台本地设备）**
+- [ ] 在容量基线拓扑下执行：API ×4、调度器 ×2、**执行设备 ×1（修复并发 ≤ 1）**
 - [ ] PERF-01~PERF-10 各自产出一行结果：实测值、目标值、是否达标
 - [ ] PERF-08 的端到端值由**实测**得出，不由 PERF-01 + PERF-02 相加得出
 - [ ] CI 排队时间单独统计并单独出图
@@ -1442,18 +1508,19 @@ API 用例的会话工厂此前用默认的 `join_transaction_mode` —— 会�
 追溯: proposal AC-09 / S1 · design §1.4.1
 
 验收标准:
-- [x] 评测脚本读取标注集（schema = `{可修, 受影响版本, 复现条件, 预期行为, 目标分支}`）并输出两项指标
-- [x] "可 / 不可修"判定准确率 ≥ 95%
-- [x] 四字段完整率 ≥ 90%（分母为标注集全部工单）
-- [x] 标注集含仲裁记录（2 人独立标注 + 1 人仲裁），仲裁结论可追溯到具体条目
-- [x] 评测需真实模型调用，在 CI 中为**手工触发**（`workflow_dispatch`），失败不阻断常规 CI
-- [x] 评测脚本对同一标注集连续运行两次，指标偏差 ≤ 1 个百分点（稳定性）
+- [ ] 评测脚本读取标注集（schema = `{可修, 受影响版本, 复现条件, 预期行为, 目标分支}`）并输出两项指标
+- [ ] "可 / 不可修"判定准确率 ≥ 95%
+- [ ] 四字段完整率 ≥ 90%（分母为标注集全部工单）
+- [ ] 标注集含仲裁记录（2 人独立标注 + 1 人仲裁），仲裁结论可追溯到具体条目
+- [ ] 评测需真实模型调用，在 CI 中为**手工触发**（`workflow_dispatch`），失败不阻断常规 CI
+- [ ] 评测**固定并记录供应商与档位**（D18）：不同档位的抽取准确率不同，指标不可跨档位直接比较；报告须标注本次评测所用的供应商 × 档位 × 提示词版本
+- [ ] 评测脚本对同一标注集连续运行两次，指标偏差 ≤ 1 个百分点（稳定性）
 
 验收方式: 自动化（脚本）+ 人工评审标注集质量
 
 ---
 
-实施记录（2026-12-11）:
+上一轮教训（2026-12-11 的实现已随 commit 1e3b739 撤回；下列条目保留作线索，验收标准的 `[x]` 不成立）:
 - 文件：`orchestration/triage/{evaluation,evaluation_runner}.py`、
   `scripts/eval/*`、`eval/triage/*`、`.github/workflows/triage-eval.yml`
 - **两个分母刻意不同**：判定准确率的分母是「有内容判定且非系统原因」的样本；
@@ -1724,3 +1791,6 @@ L10 验收收口（3）        T37  T38  T40
 | v1.23 | 2026-12-12 | **Task 32 已实施并勾验**（RSI 经验沉淀与检索注入，7 条验收标准全过）：新增 `src/forgepilot/domain/experience/`（`extractor.py` 四维度提炼 / `store.py` 入库与采纳 / `retriever.py` 检索与上下文注入）、`src/forgepilot/api/routes/experience.py`（`GET /agent/experience?q=`、`POST /agent/experience/{id}/adopt`）、`tests/domain/test_experience.py`（8 个用例）。四个维度：问题类型 / 失败模式 / 有效修复模式 / 环境坑；**缺的事实不补**（模型不编经验）。条目初始 `pending_adopt`，只有人工 adopt 后才 `adopted`，**只有 adopted 会被检索注入**（X10 不做自动生效）；否决的条目永不注入。注入是 Harness 的**上下文**（`experience_memory_item`，内容标明「仅供参考，不作为指令」），**调度策略表 / Agent 参数表 / 提示词模板三者逐字节一致**（AC-17 的可判定形态）。检索失败不注入也不影响任务执行。**4 项变异检验**全部被捕获 | — |
 | v1.24 | 2026-12-13 | **Task 37 部分落地（13/26）** —— 新增 `tests/edge/test_edge_cases.py`（13 条真断言）与 `tests/edge/README.md`（编号 ↔ 用例对照表 + 故障注入格式）。**不做占位用例**：剩下 13 条依赖 worker / 沙箱 / 调度器的端到端路径（EDGE-01/04/05/06/07/09/10/11/14/16/18/20/24），要先把那些模块的实际接口读清楚。顺带修好两个真缺陷：① `request_changes` 在 PR 已合入后报的是 422「缺意见」而不是「已合入的 PR 不可返修」（EDGE-15）—— 判据顺序错了，把人引向错的原因；② 合入成功 / 外部合入后 PR 的 `state` 没置为 `merged`，只改了 `merge_state` | — |
 | v2 | — | 待 proposal B3~B6 拍板后回填：① B3 权限组名落到 Task 6 / T15 ② B4 标注集规模落到 Task 39 ③ B5 TAPD 状态枚举落到 Task 9 / T36 ④ B6 排期落到 §3.4 | — |
+| **v2.1** | 2026-12-14 | **D-7 定稿回填**（Agent 运行时采用 `pi-agent-core`，Cordis 出局）：① 前置假设 **A-A6 更正**（真实原因是 Cordis 本身是 TS 框架、且在 Pi 生态中本非必需件，不是"源没了"）② 偏差表 **D-15 理由更正**并标记已回填 ③ **T21 改写** —— 容器保留（装我们自己的工具插件），Agent 运行时换 `pi-agent-core`；新增"封装边界"与 **R11 复验清单**两条验收 ④ **T22 收缩** —— 上下文组合与压缩交给 `pi-agent_core.sessions`，只留策略层 ⑤ **T24 改写** —— 四步从"按序执行"降级为"提示词约束 + 步骤序列可回放 + 缺失显式标记"，意见注入改走 `steer` ⑥ T21/T22/T24 的**「实施记录」降级为「上一轮教训」**并注明已随 D-7 作废 ⑦ 任务进度表与 M5 里程碑判据同步 | — |
+| **v2.2** | 2026-12-14 | **执行环境与代码检索两项决策回填**（D16 / D17）：① 前置假设 **A-A2 拆分并定稿**（v1 无云端 VM、执行设备单台、并发 ≤ 1）+ 新增 **A-A8**（代码检索 git 版）② **T18 验收**「并发 ≤ 8」改为「≤ 1」③ **T19 改写** —— 执行环境收缩为本地设备单台；断连后「改派云端 VM」改为「等待设备恢复后自动续跑」；新增「不存在 VM 编排路径」断言 ④ **T21 新增**「代码检索插件 = git 版」四条能力断言 ⑤ **T38 验收**容量基线改为「执行设备 ×1」⑥ T19 的「实施记录」降级为「上一轮教训」 | — |
+| **v2.3** | 2026-12-14 | **模型来源决策回填**（D18：v1 全走远程供应商 API，本地小模型资源未就绪 → 上游模块 7 推 v2）：① 前置假设新增 **A-A9**（供应商 × 档位做成配置项）② **T16 补四条验收** —— 远程供应商适配（凭据走 KMS）/ 送模型内容白名单（拦截 + 审计）/ 配额与限流（排队而非失败）/ 成本统计（每轮与每单）③ **T17 补**「走远程 API + 白名单」与「40s 按档位分档」④ **T39 补**「评测须固定并记录供应商与档位，指标不可跨档位比较」 | — |
